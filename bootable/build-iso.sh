@@ -57,8 +57,18 @@ rm -rf "${WORK_DIR}"
 mkdir -p "${ROOTFS}" "${LIVE_DIR}" "$(dirname "${OUTPUT}")"
 
 # ------------------------------------------------------------- bootstrap
+echo "STAGE: debootstrap"
 log "debootstrap ${DEBIAN_SUITE} (${ARCH}) from ${DEBIAN_MIRROR} — this downloads ~200 MB"
 debootstrap --arch="${ARCH}" --variant=minbase "${DEBIAN_SUITE}" "${ROOTFS}" "${DEBIAN_MIRROR}"
+
+# chroot shares the host network namespace, but DNS only works inside it if
+# resolv.conf is present in the new system. Copy the host resolver (dereferencing
+# any systemd-resolved symlink) and drop it again before the image is assembled.
+cp -L --remove-destination /etc/resolv.conf "${ROOTFS}/etc/resolv.conf"
+# Fall back to public resolvers if the host file was empty or missing.
+if ! [[ -s "${ROOTFS}/etc/resolv.conf" ]]; then
+	printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "${ROOTFS}/etc/resolv.conf"
+fi
 
 # Bind mounts, always released (even on failure).
 mount_fs() { mount --bind "$1" "$2"; }
@@ -75,6 +85,7 @@ mount -t proc /proc "${ROOTFS}/proc"
 mount -t sysfs /sys "${ROOTFS}/sys"
 
 # --------------------------------------------------------------- configure
+echo "STAGE: configure rootfs"
 log "Configuring the live rootfs"
 cat > "${ROOTFS}/etc/hostname" <<< 'nova-os'
 cat > "${ROOTFS}/etc/hosts" <<'EOF'
@@ -93,10 +104,11 @@ cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
+APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+apt-get $APT_OPTS update
 # Minimal kiosk appliance: kernel + live boot, systemd, X, Openbox, LightDM
 # autologin, nginx on loopback, Chromium as the fullscreen shell.
-apt-get install -y --no-install-recommends \
+apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-image-amd64 live-boot live-config \
 	systemd-sysv dbus \
 	nginx-light \
@@ -137,13 +149,16 @@ chmod 755 "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
 mkdir -p "${ROOTFS}/opt/nova"
 cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
 
+echo "STAGE: chroot package install"
 chroot "${ROOTFS}" /usr/local/sbin/nova-chroot-setup.sh
 rm -f "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
+rm -f "${ROOTFS}/etc/resolv.conf"
 
 cleanup
 trap - EXIT
 
 # ---------------------------------------------------------- assemble ISO
+echo "STAGE: mksquashfs"
 log "Assembling the live filesystem (squashfs)"
 mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp xz -b 1M -noappend -e boot
 
@@ -173,6 +188,7 @@ menuentry "NOVA OS Live (safe graphics)" {
 }
 EOF
 
+echo "STAGE: grub-mkrescue"
 log "Creating hybrid BIOS/UEFI ISO"
 grub-mkrescue -o "${OUTPUT}" "${ISO_ROOT}" >/dev/null
 
