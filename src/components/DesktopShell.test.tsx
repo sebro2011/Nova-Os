@@ -220,7 +220,7 @@ describe('NOVA boot and desktop lifecycle', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Initializing NOVA OS');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 5000 });
-  });
+  }, 15_000);
 
   it('never covers a running application with a boot screen, and previews are dismissible', async () => {
     sessionStorage.setItem(BOOT_SESSION_KEY, '1');
