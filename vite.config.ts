@@ -31,5 +31,10 @@ export default defineConfig({
     // jsdom environment setup dominates the runtime; vmThreads reuses one
     // environment per worker instead of forking a process per file.
     pool: 'vmThreads',
+    // GitHub-hosted runners are slower than dev machines; the default 5 s is
+    // not enough for heavy desktop-render tests and produced repeated verify
+    // flakes on tags. Assertions remain unchanged — only the budget grew.
+    testTimeout: 10_000,
+    hookTimeout: 10_000,
   },
 });
