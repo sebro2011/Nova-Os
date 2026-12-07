@@ -6,6 +6,15 @@
 
 NOVA_URL="http://127.0.0.1:8080/?kiosk=1"
 
+# Installer boot mode: boot with `nova.install=1` to run the disk installer
+# instead of the kiosk (chosen from the GRUB menu).
+if grep -q 'nova.install=1' /proc/cmdline; then
+    xterm -fullscreen -bg '#050811' -fg '#e2e8f0' \
+        -fa 'DejaVu Sans Mono' -fs 14 \
+        -e sudo /usr/local/sbin/nova-install
+    exit 0
+fi
+
 i=0
 while [ "$i" -lt 120 ]; do
     if curl -fsS -o /dev/null "http://127.0.0.1:8080/" 2>/dev/null; then

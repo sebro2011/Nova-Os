@@ -121,7 +121,10 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	openbox obconf \
 	chromium chromium-sandbox \
 	fonts-dejavu-core fonts-liberation \
-	curl ca-certificates
+	curl ca-certificates \
+	network-manager pipewire wireplumber pipewire-audio-client-libraries \
+	sudo xterm rsync parted dosfstools whiptail python3 \
+	grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # Unprivileged kiosk user. No password, no sudo.
 if ! id nova >/dev/null 2>&1; then
@@ -147,6 +150,10 @@ ln -sf /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
 rm -f /etc/nginx/sites-enabled/default
 systemctl set-default multi-user.target
 systemctl enable nginx.service
+# NetworkManager for wired/Wi-Fi (persistent installs), nova-agent for the
+# real-bash Terminal, and pinned getty@tty1 autologin.
+systemctl enable NetworkManager.service
+systemctl enable nova-agent.service
 # getty@tty1 is statically enabled in a booted system, but be explicit: pin
 # the autologin drop-in to a known-good state inside the image too.
 systemctl enable getty@tty1.service
@@ -158,6 +165,14 @@ grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-a
 test -L /etc/systemd/system/getty.target.wants/getty@tty1.service
 test -x /usr/bin/xinit
 test -x /usr/bin/openbox-session
+test -x /usr/local/sbin/nova-agent.py
+test -x /usr/local/sbin/nova-install
+python3 -m py_compile /usr/local/sbin/nova-agent.py
+bash -n /usr/local/sbin/nova-install
+grep -q '/__agent/' /etc/nginx/sites-available/nova
+grep -q 'nova.install=1' /etc/xdg/openbox/autostart
+test -f /etc/sudoers.d/nova-install
+chmod 440 /etc/sudoers.d/nova-install
 chromium --version
 
 # Live systems must not require fsck or passwords on first boot.
@@ -201,13 +216,18 @@ menuentry "NOVA OS Live" {
 	initrd /live/initrd.img
 }
 
+menuentry "NOVA OS Live (safe graphics)" {
+	linux /live/vmlinuz boot=live quiet nomodeset xforcevesa
+	initrd /live/initrd.img
+}
+
 menuentry "NOVA OS Live (persistent session)" {
 	linux /live/vmlinuz boot=live quiet splash persistence
 	initrd /live/initrd.img
 }
 
-menuentry "NOVA OS Live (safe graphics)" {
-	linux /live/vmlinuz boot=live quiet nomodeset xforcevesa
+menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" {
+	linux /live/vmlinuz boot=live quiet splash nova.install=1
 	initrd /live/initrd.img
 }
 EOF

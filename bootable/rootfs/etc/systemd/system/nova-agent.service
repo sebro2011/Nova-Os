@@ -1,0 +1,15 @@
+[Unit]
+Description=NOVA local system agent (loopback only, real bash for the Terminal app)
+After=network.target
+
+[Service]
+Type=simple
+User=nova
+Group=nova
+ExecStart=/usr/bin/python3 /usr/local/sbin/nova-agent.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

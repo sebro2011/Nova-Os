@@ -1,0 +1,182 @@
+#!/bin/bash
+#
+# nova-install — install NOVA OS to an internal disk.
+#
+# Runs from the live image's installer boot mode (GRUB entry
+# "NOVA OS — Install to disk"), with root privileges via the single
+# passwordless sudo rule shipped on the live image. It partitions the chosen
+# disk, copies the live system onto it, installs GRUB, and reboots.
+#
+# THIS ERASES THE TARGET DISK. Two confirmations are required.
+#
+# Supports UEFI (FAT32 ESP + ext4, GRUB x86_64-efi) and legacy BIOS on small
+# disks (MS-DOS + ext4, GRUB i386-pc). GPT is used for UEFI and for BIOS disks
+# larger than 2 TB (with a 1 MiB BIOS boot partition).
+
+set -euo pipefail
+
+export DIALOGRC=/dev/null
+LOG=/var/log/nova-install.log
+exec > >(tee "$LOG") 2>&1
+
+fatal() {
+	whiptail --title "NOVA OS Installer" --msgbox "ERROR: $*\n\nSee $LOG for details." 12 70 || true
+	exit 1
+}
+
+[[ ${EUID} -eq 0 ]] || fatal "must run as root (via the installer boot entry)"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+for tool in whiptail parted mkfs.ext4 rsync grub-install blkid lsblk partprobe mount; do
+	have "$tool" || fatal "missing required tool: $tool"
+done
+
+EFI=0
+if [[ -d /sys/firmware/efi ]]; then EFI=1; fi
+
+if ! whiptail --title "NOVA OS Installer" --yesno "Welcome to the NOVA OS installer.\n\nThis will install NOVA OS on a disk of your choice and ERASE everything on it. Your existing OS will be destroyed.\n\nContinue?" 14 70; then
+	echo "aborted by user at welcome screen"
+	exit 0
+fi
+
+# ---------------------------------------------------------------- disk menu
+mapfile -t DISKS < <(lsblk -dpno NAME,SIZE,MODEL | grep -E '^/dev/(sd|vd|xvd|nvme|mmcblk)' || true)
+[[ ${#DISKS[@]} -gt 0 ]] || fatal "no installable disks found (sdX/vdX/nvme/mmcblk)"
+
+MENU=()
+for entry in "${DISKS[@]}"; do
+	name=$(awk '{print $1}' <<< "$entry")
+	desc=$(awk '{$1=""; sub(/^ +/,""); print}' <<< "$entry")
+	MENU+=("$name" "$desc")
+done
+DISK=$(whiptail --title "NOVA OS Installer" --menu "Choose the disk to install NOVA OS on.\nALL DATA ON IT WILL BE ERASED." 20 74 8 "${MENU[@]}" 3>&1 1>&2 2>&3) || { echo "aborted at disk menu"; exit 0; }
+[[ -b $DISK ]] || fatal "not a block device: $DISK"
+
+SIZE_BYTES=$(lsblk -dbno SIZE "$DISK")
+SIZE_GIB=$(( SIZE_BYTES / 1024 / 1024 / 1024 ))
+[[ $SIZE_GIB -ge 4 ]] || fatal "disk $DISK is only ${SIZE_GIB} GiB; need at least 4 GiB"
+
+if ! whiptail --title "NOVA OS Installer" --yesno "Really erase $DISK (~${SIZE_GIB} GiB)?\n\nEvery partition on it will be wiped. This cannot be undone." 12 70; then
+	echo "aborted at erase confirmation"
+	exit 0
+fi
+CONFIRM=$(whiptail --title "NOVA OS Installer" --inputbox "Final check. Type ERASE (all caps) to wipe $DISK and install NOVA OS." 12 70 "" 3>&1 1>&2 2>&3) || { echo "aborted at final confirmation"; exit 0; }
+[[ $CONFIRM == "ERASE" ]] || fatal "confirmation did not match; nothing was changed"
+
+# ------------------------------------------------------------- partitions
+echo "installer: partitioning $DISK (EFI=$EFI)"
+swapoff -a || true
+umount -R "${DISK}"* 2>/dev/null || true
+
+part_suffix() {
+	case "$DISK" in
+		*nvme* | *mmcblk*) echo "${DISK}p" ;;
+		*) echo "$DISK" ;;
+	esac
+}
+SUFFIX=$(part_suffix)
+
+if [[ $EFI -eq 1 ]]; then
+	parted -s "$DISK" mklabel gpt
+	parted -s "$DISK" mkpart NOVA_EFI fat32 1MiB 513MiB
+	parted -s "$DISK" set 1 esp on
+	parted -s "$DISK" mkpart NOVA_ROOT ext4 513MiB 100%
+	EFI_PART="${SUFFIX}1"
+	ROOT_PART="${SUFFIX}2"
+	mkfs.vfat -F 32 -n NOVA_EFI "$EFI_PART"
+else
+	if [[ $SIZE_BYTES -gt $((2 * 1024 * 1024 * 1024 * 1024)) ]]; then
+		# GPT + BIOS boot partition for disks larger than 2 TiB.
+		parted -s "$DISK" mklabel gpt
+		parted -s "$DISK" mkpart bios 1MiB 2MiB
+		parted -s "$DISK" set 1 bios_grub on
+		parted -s "$DISK" mkpart NOVA_ROOT ext4 2MiB 100%
+		ROOT_PART="${SUFFIX}2"
+	else
+		parted -s "$DISK" mklabel msdos
+		parted -s "$DISK" mkpart primary ext4 1MiB 100%
+		parted -s "$DISK" set 1 boot on
+		ROOT_PART="${SUFFIX}1"
+	fi
+fi
+mkfs.ext4 -F -L NOVA_ROOT "$ROOT_PART"
+partprobe "$DISK" || true
+sleep 2
+
+# ----------------------------------------------------------------- mount
+TARGET=/target
+mkdir -p "$TARGET"
+mount "$ROOT_PART" "$TARGET"
+if [[ $EFI -eq 1 ]]; then
+	mkdir -p "$TARGET/boot/efi"
+	mount "$EFI_PART" "$TARGET/boot/efi"
+fi
+
+# ------------------------------------------------------------ copy system
+echo "installer: copying live system to $ROOT_PART (this takes a few minutes)"
+rsync -aAXHS --info=progress2 \
+	--exclude=/proc --exclude=/sys --exclude=/dev --exclude=/tmp --exclude=/run \
+	--exclude=/mnt --exclude=/target --exclude=/live \
+	--exclude=/home/nova/chromium.log --exclude=/home/nova/xinit.log \
+	--exclude=/var/log/nova-install.log \
+	--exclude=/etc/resolv.conf \
+	/ "$TARGET"/
+
+mkdir -p "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/tmp" "$TARGET/run" "$TARGET/mnt"
+chmod 1777 "$TARGET/tmp"
+
+# ------------------------------------------------------------------ fstab
+ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART")
+{
+	echo "UUID=$ROOT_UUID  /  ext4  defaults,noatime  0  1"
+	if [[ $EFI -eq 1 ]]; then
+		EFI_UUID=$(blkid -s UUID -o value "$EFI_PART")
+		echo "UUID=$EFI_UUID  /boot/efi  vfat  umask=0077  0  1"
+	fi
+} > "$TARGET/etc/fstab"
+
+printf 'nova-os\n' > "$TARGET/etc/hostname"
+
+# -------------------------------------------------------------- bootloader
+KERNEL=$(basename "$(ls "$TARGET"/boot/vmlinuz-* | sort -V | tail -n 1)")
+INITRD=$(basename "$(ls "$TARGET"/boot/initrd.img-* | sort -V | tail -n 1)")
+echo "installer: kernel $KERNEL"
+
+mkdir -p "$TARGET/boot/grub"
+cat > "$TARGET/boot/grub/grub.cfg" <<EOF
+set default=0
+set timeout=5
+
+menuentry "NOVA OS" {
+	search --no-floppy --fs-uuid --set=root $ROOT_UUID
+	linux /boot/$KERNEL root=UUID=$ROOT_UUID ro quiet splash
+	initrd /boot/$INITRD
+}
+
+menuentry "NOVA OS (safe graphics)" {
+	search --no-floppy --fs-uuid --set=root $ROOT_UUID
+	linux /boot/$KERNEL root=UUID=$ROOT_UUID ro quiet nomodeset xforcevesa
+	initrd /boot/$INITRD
+}
+EOF
+
+if [[ $EFI -eq 1 ]]; then
+	grub-install --target=x86_64-efi --efi-directory="$TARGET/boot/efi" \
+		--boot-directory="$TARGET/boot" --bootloader-id=NOVA \
+		--removable --no-floppy
+	else
+	grub-install --target=i386-pc --boot-directory="$TARGET/boot" "$DISK"
+fi
+
+# The installed system must not keep the live-installer escape hatch.
+rm -f "$TARGET/etc/sudoers.d/nova-install"
+
+# ------------------------------------------------------------------ finish
+sync
+umount -R "$TARGET"
+echo "installer: done"
+
+whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot — NOVA OS will start by itself." 12 70 || true
+if whiptail --title "NOVA OS Installer" --yesno "Reboot now?" 8 40; then
+	reboot
+fi

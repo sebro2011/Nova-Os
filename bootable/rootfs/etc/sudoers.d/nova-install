@@ -1,0 +1,4 @@
+# The kiosk user may run ONLY the NOVA installer as root, nothing else,
+# and only on the live image. The installer removes this file from the
+# installed system so an installed NOVA OS has no sudo rights at all.
+nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-install
