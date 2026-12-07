@@ -46,4 +46,13 @@ describe('boot animation preview', () => {
     fireEvent.pointerDown(document.querySelector('.boot-preview-backdrop') as HTMLElement);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('renders the neon light beam only when effects are enabled', () => {
+    const onClose = vi.fn();
+    render(<BootPreview onClose={onClose} animated={false} effects neon />);
+    expect(document.querySelector('.nova-boot-beam')).not.toBeNull();
+    cleanup();
+    render(<BootPreview onClose={onClose} animated={false} effects={false} neon />);
+    expect(document.querySelector('.nova-boot-beam')).toBeNull();
+  });
 });

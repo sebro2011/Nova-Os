@@ -406,6 +406,10 @@
   .nova-boot-progress-shimmer,
   .nova-boot-status-dot { animation: none !important; }
   .nova-boot-particle { display: none; }
+  .nova-boot-beam { animation: none !important; display: none; }
+  .nova-boot-logo-halo,
+  .nova-boot-title,
+  .nova-boot-tagline { animation: none !important; }
 }
 
 .nova-root[data-reduced-motion='true'] .nova-boot-particle,
@@ -416,6 +420,14 @@
 .nova-root[data-reduced-motion='true'] .nova-boot-status-dot { animation: none !important; }
 
 .nova-root[data-reduced-motion='true'] .nova-boot-particle { display: none; }
+.nova-root[data-reduced-motion='true'] .nova-boot-beam { animation: none !important; display: none; }
+.nova-root[data-reduced-motion='true'] .nova-boot-logo-halo,
+.nova-root[data-reduced-motion='true'] .nova-boot-title,
+.nova-root[data-reduced-motion='true'] .nova-boot-tagline { animation: none !important; }
+.nova-root[data-performance='true'] .nova-boot-beam { display: none; }
+.nova-root[data-performance='true'] .nova-boot[data-neon='true'] .nova-boot-logo-halo,
+.nova-root[data-performance='true'] .nova-boot[data-neon='true'] .nova-boot-title,
+.nova-root[data-performance='true'] .nova-boot[data-neon='true'] .nova-boot-tagline { animation: none !important; }
 .nova-root[data-performance='true'] .nova-boot .nova-boot-panel { backdrop-filter: none; -webkit-backdrop-filter: none; }
 
 /* Stronger neon / cinematic boot ------------------------------------------ */
@@ -551,3 +563,78 @@
 /* The Settings preview sits outside .nova-root, so it carries the accent itself. */
 .nova-boot[data-accent='violet'] { --accent: #b39afa; --accent-rgb: 179, 154, 250; }
 .nova-boot[data-accent='cyan'] { --accent: #55e6e0; --accent-rgb: 85, 230, 224; }
+
+/* Neon light animation — over the neon layer, compositor-only ---------------- */
+
+/* A slow diagonal light beam sweeps the startup scene every ~8.5s, like a
+   flashlight through fog. Transform + opacity only; soft edges come from the
+   gradient, not from blur, so weak GPUs stay cheap. */
+.nova-boot[data-neon='true'] .nova-boot-beam {
+  position: absolute;
+  top: -32%;
+  bottom: -32%;
+  left: 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    transparent 0%,
+    rgba(160, 200, 255, 0.06) 18%,
+    rgba(208, 231, 255, 0.15) 38%,
+    rgba(255, 255, 255, 0.30) 50%,
+    rgba(208, 231, 255, 0.15) 62%,
+    rgba(160, 200, 255, 0.06) 82%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  opacity: 0;
+  animation: nova-boot-beam-sweep 8.5s ease-in-out infinite;
+}
+
+@keyframes nova-boot-beam-sweep {
+  0%, 55% { transform: translate3d(-240%, 0, 0); opacity: 0; }
+  64% { opacity: 1; }
+  86%, 100% { transform: translate3d(340%, 0, 0); opacity: 0; }
+}
+
+/* Neon sign warming up: the NOVA title steadies after irregular flicks. */
+.nova-boot[data-neon='true'] .nova-boot-title {
+  animation: nova-boot-neon-flicker 6.5s linear infinite;
+}
+
+@keyframes nova-boot-neon-flicker {
+  0%, 100% { opacity: 1; }
+  3% { opacity: 0.58; }
+  5% { opacity: 1; }
+  6.5% { opacity: 0.72; }
+  8% { opacity: 1; }
+  41% { opacity: 1; }
+  42% { opacity: 0.6; }
+  43.5% { opacity: 1; }
+  44.5% { opacity: 0.8; }
+  46% { opacity: 1; }
+  78% { opacity: 1; }
+  79% { opacity: 0.66; }
+  80.5% { opacity: 1; }
+}
+
+/* The halo tube breathes beside the logo. */
+.nova-boot[data-neon='true'] .nova-boot-logo-halo {
+  will-change: transform, opacity;
+  animation: nova-boot-halo-breathe 4.2s ease-in-out infinite alternate;
+}
+
+@keyframes nova-boot-halo-breathe {
+  from { opacity: 0.66; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1.08); }
+}
+
+/* Tagline glow gently breathes too. */
+.nova-boot[data-neon='true'] .nova-boot-tagline {
+  animation: nova-boot-tagline-breathe 3.4s ease-in-out infinite alternate;
+}
+
+@keyframes nova-boot-tagline-breathe {
+  from { opacity: 0.6; }
+  to { opacity: 1; }
+}

@@ -60,6 +60,7 @@ export function BootBackdrop({ effects, wallpaperUrl }: { effects: boolean; wall
           ))}
         </div>
       )}
+      {effects && <div className="nova-boot-beam" aria-hidden="true" />}
       <div className="nova-boot-vignette" />
     </div>
   );
