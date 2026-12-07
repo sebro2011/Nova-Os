@@ -104,7 +104,11 @@ cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+# DEBIAN_FRONTEND does not suppress dpkg conffile prompts: the openbox package
+# ships /etc/xdg/openbox/autostart as a conffile, so without these options dpkg
+# stops at an interactive prompt (stdin is not a TTY) and the whole install
+# aborts with exit 100. --force-confdef/--force-confold keep our overlay file.
+APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 apt-get $APT_OPTS update
 # Minimal kiosk appliance: kernel + live boot, systemd, X, Openbox, LightDM
 # autologin, nginx on loopback, Chromium as the fullscreen shell.
