@@ -22,6 +22,19 @@ server {
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
+    location /__agent/ {
+        # Local system agent (real bash) — exists only on the live/installed
+        # image. nginx listens on loopback and proxies same-origin, so NOVA can
+        # use it without relaxing its CSP. Public web deployments do not have it.
+        proxy_pass http://127.0.0.1:8081/;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 25s;
+        proxy_set_header Host $host;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Cache-Control "no-store" always;
+    }
+
     location = /index.html {
         add_header Cache-Control "no-cache";
     }

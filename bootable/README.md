@@ -6,10 +6,10 @@ Boot it from a USB stick or CD/DVD, get the NOVA desktop with zero setup, and re
 USB to return to your normal machine untouched. Your internal disk is never mounted,
 partitioned, or modified.
 
-> Status: the image build pipeline is complete in this repository, but building the ISO
-> requires a machine with network access to the Debian archive and root privileges
-> (this sandbox has neither, so the ISO is built by the GitHub Actions workflow or by
-> running `build-iso.sh` yourself — see below).
+> Status: the ISO builds reproducibly in the GitHub Actions workflow — see
+> [releases](https://github.com/sebro2011/Nova-Os/releases) for `nova-os-live.iso`.
+> v2.0 adds an installer (install to an internal disk) and a real local bash
+> behind the NOVA Terminal. The kiosk remains read-only and volatile by default.
 
 ## What the live image contains
 
@@ -21,6 +21,9 @@ partitioned, or modified.
 | Display | X.Org + Openbox; `getty@tty1` autologin of unprivileged user `nova` (no display manager, no password prompt) |
 | Web engine | Chromium in `--kiosk` mode on `http://127.0.0.1:8080/?kiosk=1` |
 | App assets | NOVA production build served by nginx on loopback (never exposed to the network) |
+| Local shell | `nova-agent` (python3, loopback-only) + nginx `/__agent/` proxy — powers the NOVA Terminal's **local bash** mode |
+| Hardware | NetworkManager (wired/Wi-Fi), PipeWire + WirePlumber audio |
+| Installer | `nova-install` (whiptail TUI), GRUB entry "NOVA OS — Install to disk" |
 
 Boot flow: `GRUB → vmlinuz + initrd (live-boot) → filesystem.squashfs → systemd →
 nginx → getty@tty1 autologin (nova) → .profile → xinit → Openbox → Chromium kiosk → NOVA desktop`.
@@ -102,6 +105,22 @@ drive, and boot. Set **Graphics Controller = VMSVGA** with 128 MB of video memor
 switch to **safe graphics** if the screen stays black. 1024×768 or larger is fine; a
 1280×720+ virtual screen shows the full desktop.
 
+
+## Install NOVA OS to a disk
+
+The live ISO is an appliance, but it can also be **installed like a normal OS**:
+
+1. Boot the ISO (USB or VM) and pick **NOVA OS — Install to disk (ERASES THE TARGET DISK)** in the GRUB menu.
+2. A fullscreen terminal wizard (`whiptail`) opens: choose the target disk, confirm **twice** (the second check requires typing `ERASE`).
+3. The wizard partitions the disk (UEFI: 512 MB FAT32 ESP + ext4; BIOS: MS-DOS + ext4, or GPT + 1 MiB BIOS-boot partition on disks > 2 TB), copies the live system with `rsync`, writes `/etc/fstab` and a GRUB config, runs `grub-install`, and offers to reboot.
+4. On the installed disk, the escape hatch is removed: `/etc/sudoers.d/nova-install` is deleted, so the installed system has **no sudo for anyone**. It boots straight into NOVA (tty1 autologin → X → Chromium kiosk).
+
+> **This destroys everything on the target disk.** The wizard double-confirms and asks you to type `ERASE`. Double-check which disk you pick in step 2.
+>
+> Prefer VirtualBox for a dry run before real hardware. In VirtualBox: enable **EFI** in the VM settings to exercise the UEFI path, or leave it off for the BIOS path.
+
+After installation, updates are **not** automatic. To update an installed NOVA OS, rebuild or download the latest `nova-os-live.iso` and reinstall (your in-browser NOVA data lives in the browser profile; export a backup from **Settings → Data** before reinstalling).
+
 ## Optional: persistent NOVA data
 
 By default everything is volatile — a reboot wipes notes, virtual files, and settings.
@@ -128,6 +147,7 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 ## Security notes
 
 - The only user is the locked, sudo-less `nova`; tty1 autologin is the only login path and it goes straight into X.
+- The NOVA Terminal offers a **local bash** mode on this image only, via `nova-agent` (python3, `127.0.0.1:8081`, proxied same-origin under `/__agent/`). It executes commands as the unprivileged `nova` user (locked account, no sudo on an installed system) and is absent from public web deployments — there the Terminal stays a sandboxed interpreter.
 - nginx listens on `127.0.0.1:8080` only; nothing is reachable from the network.
 - Chromium runs with default sandboxing (`chromium-sandbox` is installed) as an
   unprivileged user.
@@ -147,12 +167,14 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 | Black screen / X fails | Boot the **safe graphics** GRUB entry (`nomodeset`); xinit output is in `/home/nova/xinit.log`. |
 | NOVA page not loading | Wait 10–20 s — nginx may still be starting; Chromium reopens automatically. nginx error text, if any, is in the journal (`journalctl -u nginx`). |
 | Changes lost after reboot | You used the default entry. Use the persistent entry and a `persistence` partition. |
-| Wi-Fi / internet needed | The live image targets offline kiosk use; attach Ethernet/Wi-Fi later via `nmtui` if you install NetworkManager. NOVA works fully offline regardless. |
+| Wi-Fi does not connect | Wired Ethernet works out of the box via NetworkManager. Wi-Fi needs a connection profile; create one on an installed system with `nmtui` (was excluded from the kiosk UI by design). |
+| Installer stopped mid-copy | The disk is left unbootable; rerun the installer and pick the disk again, or restore your previous OS from your backup. |
+| Installed system asks for a disk/partition | Should never happen with default GRUB entries; pick "NOVA OS". "NOVA OS (safe graphics)" adds `nomodeset`. |
 
 ## Honest limitations
 
-- This is **not** a general-purpose operating system: no app installs, no package
-  manager for the user, no update mechanism beyond rebuilding the ISO.
+- This is a focused appliance: NOVA + NOVA Office only. There is no user-facing
+  package manager on an installed system, and no automatic update mechanism.
 - x86_64 only. GPU acceleration depends on the live X.Org stack.
 - External websites in NOVA Browser still require a reachable network; the live image
   does not bundle one.
