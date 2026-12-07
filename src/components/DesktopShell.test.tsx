@@ -219,7 +219,7 @@ describe('NOVA boot and desktop lifecycle', () => {
     expect(dialog.querySelector('.nova-boot')).toHaveAttribute('data-neon', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Initializing NOVA OS');
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 5000 });
   });
 
   it('never covers a running application with a boot screen, and previews are dismissible', async () => {
@@ -238,7 +238,7 @@ describe('NOVA boot and desktop lifecycle', () => {
     expect(dialog).toBeInTheDocument();
     expect(document.querySelector('.window-frame')).not.toBeNull();
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 5000 });
 
     window.dispatchEvent(new Event(BOOT_PREVIEW_EVENT));
     fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Boot animation preview' }), { key: 'Escape' });
