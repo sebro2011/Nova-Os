@@ -17,13 +17,15 @@ partitioned, or modified.
 | --- | --- |
 | Boot | GRUB (BIOS **and** UEFI via `grub-mkrescue`), `live-boot` + `live-config` |
 | Base | Debian minimal (`debootstrap --variant=minbase`, `bookworm`) |
-| Init | systemd, default target `graphical.target` |
-| Display | X.Org + Openbox, LightDM with autologin of unprivileged user `nova` |
+| Init | systemd, default target `multi-user.target` |
+| Display | X.Org + Openbox; `getty@tty1` autologin of unprivileged user `nova` (no display manager, no password prompt) |
 | Web engine | Chromium in `--kiosk` mode on `http://127.0.0.1:8080/?kiosk=1` |
 | App assets | NOVA production build served by nginx on loopback (never exposed to the network) |
 
 Boot flow: `GRUB → vmlinuz + initrd (live-boot) → filesystem.squashfs → systemd →
-nginx → LightDM autologin → Openbox → Chromium kiosk → NOVA desktop`.
+nginx → getty@tty1 autologin (nova) → .profile → xinit → Openbox → Chromium kiosk → NOVA desktop`.
+
+If Chromium ever exits, the Openbox autostart relaunches it after two seconds; if X itself exits, `getty@tty1` logs in again and `.profile` restarts it. The image contains no password prompt anywhere.
 
 `?kiosk=1` tells NOVA to skip the first-run welcome and go straight to the desktop.
 The `nova` account has no password and no sudo rights.
@@ -93,6 +95,13 @@ In Rufus choose **DD image** mode when asked.
 Menu entries: default boot, *persistent session* (see below), and *safe graphics*
 (`nomodeset`, for GPUs that struggle with kernel modesetting).
 
+### VirtualBox
+
+Create a VM (type Linux, version Debian 12 64-bit), attach the ISO as the optical
+drive, and boot. Set **Graphics Controller = VMSVGA** with 128 MB of video memory, or
+switch to **safe graphics** if the screen stays black. 1024×768 or larger is fine; a
+1280×720+ virtual screen shows the full desktop.
+
 ## Optional: persistent NOVA data
 
 By default everything is volatile — a reboot wipes notes, virtual files, and settings.
@@ -118,7 +127,7 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 
 ## Security notes
 
-- The ISO ships no accounts with passwords except the locked, sudo-less `nova` user.
+- The only user is the locked, sudo-less `nova`; tty1 autologin is the only login path and it goes straight into X.
 - nginx listens on `127.0.0.1:8080` only; nothing is reachable from the network.
 - Chromium runs with default sandboxing (`chromium-sandbox` is installed) as an
   unprivileged user.
@@ -134,7 +143,9 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 | --- | --- |
 | Black screen / garbled graphics | Boot the **safe graphics** GRUB entry (`nomodeset`). |
 | "Secure Boot violation" | Disable Secure Boot in firmware; the ISO is unsigned. |
-| Chromium shows a sad tab | Wait 10–20 s — nginx may still be starting; reopen the page (`Ctrl+R`). |
+| Password prompt at boot | You are booting an old image (≤ v1.0.4 used LightDM). Download v1.0.5+ from the releases page. |
+| Black screen / X fails | Boot the **safe graphics** GRUB entry (`nomodeset`); xinit output is in `/home/nova/xinit.log`. |
+| NOVA page not loading | Wait 10–20 s — nginx may still be starting; Chromium reopens automatically. nginx error text, if any, is in the journal (`journalctl -u nginx`). |
 | Changes lost after reboot | You used the default entry. Use the persistent entry and a `persistence` partition. |
 | Wi-Fi / internet needed | The live image targets offline kiosk use; attach Ethernet/Wi-Fi later via `nmtui` if you install NetworkManager. NOVA works fully offline regardless. |
 

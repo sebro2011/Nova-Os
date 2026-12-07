@@ -110,14 +110,15 @@ export DEBIAN_FRONTEND=noninteractive
 # aborts with exit 100. --force-confdef/--force-confold keep our overlay file.
 APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 apt-get $APT_OPTS update
-# Minimal kiosk appliance: kernel + live boot, systemd, X, Openbox, LightDM
-# autologin, nginx on loopback, Chromium as the fullscreen shell.
+# Minimal kiosk appliance: kernel + live boot, systemd, X on tty1 (getty
+# autologin for the unprivileged `nova` user), Openbox, nginx on loopback,
+# Chromium as the fullscreen shell. No display manager, nothing to log into.
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-image-amd64 live-boot live-config \
 	systemd-sysv dbus \
 	nginx-light \
 	xserver-xorg-core xserver-xorg-input-all xserver-xorg-video-all xinit xauth \
-	openbox obconf lightdm \
+	openbox obconf \
 	chromium chromium-sandbox \
 	fonts-dejavu-core fonts-liberation \
 	curl ca-certificates
@@ -127,18 +128,34 @@ if ! id nova >/dev/null 2>&1; then
 	useradd --create-home --shell /bin/bash nova
 fi
 passwd -l nova
-usermod -aG video,audio nova || true
+# video/input for X.Org device access, audio for the startup sound.
+usermod -aG video,audio,input nova || true
+# tty1 is statically enabled; the drop-in starts agetty with --autologin nova.
+# A locked password means the console cannot be used for anything else either.
+printf 'if [ "$(tty)" = "/dev/tty1" ]; then\n\txinit -- :0 vt1 >>/home/nova/xinit.log 2>&1 || sleep 2\nfi\n' > /home/nova/.profile
+printf 'exec openbox-session\n' > /home/nova/.xinitrc
+chown nova:nova /home/nova/.profile /home/nova/.xinitrc
+chmod 644 /home/nova/.profile /home/nova/.xinitrc
 
 # Ship the NOVA production build at /opt/nova (read-only rootfs layer).
 mkdir -p /opt/nova
 chown -R root:root /opt/nova
 chmod -R a+rX /opt/nova
 
-# Serve NOVA with nginx on loopback; enable it and LightDM at boot.
+# Serve NOVA with nginx on loopback.
 ln -sf /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
 rm -f /etc/nginx/sites-enabled/default
-systemctl set-default graphical.target
-systemctl enable nginx.service lightdm.service
+systemctl set-default multi-user.target
+systemctl enable nginx.service
+
+# Build-time sanity checks: fail loudly instead of shipping an image that
+# cannot reach the desktop (the workflow posts the log on failure).
+id nova
+grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf
+systemctl cat getty@tty1.service | grep -q -- '--autologin nova'
+test -x /usr/bin/xinit
+test -x /usr/bin/openbox-session
+chromium --version
 
 # Live systems must not require fsck or passwords on first boot.
 # Ensure the live-boot hooks made it into the initramfs.
