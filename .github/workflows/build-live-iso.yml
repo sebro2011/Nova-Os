@@ -1,8 +1,10 @@
 name: Build NOVA OS Live ISO
 
 # Produces bootable/out artifacts:
-#   nova-os-live.iso         hybrid BIOS/UEFI live image (Debian + NOVA kiosk)
-#   nova-os-live.iso.sha256  checksum
+#   nova-os-live.iso            hybrid BIOS/UEFI live image (Debian + NOVA kiosk)
+#   nova-os-live.iso.sha256     checksum
+#   nova-app-<tag>.tar.gz       NOVA web bundle for in-place updates (Settings → Updates)
+#   nova-app-<tag>.tar.gz.sha256  checksum the updater verifies before swapping /opt/nova
 #
 # Runs on GitHub-hosted runners because building the image needs root + Debian
 # mirror access, which the project sandbox does not have. Triggered manually or
@@ -37,6 +39,16 @@ jobs:
 
       - name: Build NOVA production bundle
         run: npm run build
+
+      - name: Package NOVA app bundle for in-place updates (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -e
+          mkdir -p out
+          TAG="${GITHUB_REF_NAME}"
+          tar -czf "out/nova-app-${TAG}.tar.gz" -C dist .
+          (cd out && sha256sum "nova-app-${TAG}.tar.gz" > "nova-app-${TAG}.tar.gz.sha256")
+          ls -la out/
 
       - name: Install image build tooling
         run: |
@@ -73,4 +85,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes

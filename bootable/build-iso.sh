@@ -100,6 +100,17 @@ overlay_copy() {
 overlay_copy
 chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
 
+# Bake the version marker the OS updater reads. Tagged builds describe exactly
+# (nova-os-vX.Y.Z); CI checks out the tag so git describe is accurate. Tarball
+# builds without git metadata fall back to 'unknown' (the updater then reports
+# the latest release as newer by design).
+NOVA_OS_VERSION="$(git -C "${REPO_ROOT}" describe --tags --exact-match 2>/dev/null \
+	|| git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null \
+	|| echo unknown)"
+printf '%s\n' "${NOVA_OS_VERSION}" > "${ROOTFS}/etc/nova-os-version"
+chmod 644 "${ROOTFS}/etc/nova-os-version"
+log "Version marker: ${NOVA_OS_VERSION}"
+
 cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
@@ -167,12 +178,17 @@ test -x /usr/bin/xinit
 test -x /usr/bin/openbox-session
 test -x /usr/local/sbin/nova-agent.py
 test -x /usr/local/sbin/nova-install
+test -x /usr/local/sbin/nova-update
 python3 -m py_compile /usr/local/sbin/nova-agent.py
+python3 -m py_compile /usr/local/sbin/nova-update
 bash -n /usr/local/sbin/nova-install
 grep -q '/__agent/' /etc/nginx/sites-available/nova
 grep -q 'nova.install=1' /etc/xdg/openbox/autostart
 test -f /etc/sudoers.d/nova-install
+test -f /etc/sudoers.d/nova-update
 chmod 440 /etc/sudoers.d/nova-install
+chmod 440 /etc/sudoers.d/nova-update
+test -s /etc/nova-os-version
 chromium --version
 
 # Live systems must not require fsck or passwords on first boot.

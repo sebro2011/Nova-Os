@@ -8,8 +8,10 @@ partitioned, or modified.
 
 > Status: the ISO builds reproducibly in the GitHub Actions workflow — see
 > [releases](https://github.com/sebro2011/Nova-Os/releases) for `nova-os-live.iso`.
-> v2.0 adds an installer (install to an internal disk) and a real local bash
-> behind the NOVA Terminal. The kiosk remains read-only and volatile by default.
+> v2.0 adds an installer (install to an internal disk), a real local bash behind the NOVA
+> Terminal, and a Windows-Update-style updater: **Settings → Updates** on the image checks
+> GitHub Releases, verifies (SHA-256) and applies the new interface in place. The kiosk
+> remains read-only and volatile by default.
 
 ## What the live image contains
 
@@ -121,6 +123,23 @@ The live ISO is an appliance, but it can also be **installed like a normal OS**:
 
 After installation, updates are **not** automatic. To update an installed NOVA OS, rebuild or download the latest `nova-os-live.iso` and reinstall (your in-browser NOVA data lives in the browser profile; export a backup from **Settings → Data** before reinstalling).
 
+
+## Update an installed NOVA OS (Windows-Update style)
+
+Since v2.0, the image ships a system updater. No reinstall is needed for NOVA web app changes:
+
+1. Tag a release (`nova-os-v*`). The workflow builds the ISO **and** publishes
+   `nova-app-<tag>.tar.gz` (the NOVA web bundle) plus its `.sha256` alongside the ISO.
+2. On the installed system, open **Settings → Updates** (or run `sudo nova-update --check` / `sudo nova-update --apply` in the Terminal).
+3. The updater compares your baked version marker (`/etc/nova-os-version`) to the latest GitHub release, downloads over HTTPS, verifies the SHA-256, atomically swaps `/opt/nova`, keeps one rollback copy at `/opt/nova.previous`, reloads nginx, and refreshes the version marker. Your files, notes, and settings live in the browser profile and are never touched.
+4. A live USB without a persistence partition loses the update on reboot; systems installed to a disk keep it forever.
+
+Every release ships **both** assets: `nova-os-live.iso` (fresh installs) and `nova-app-<tag>.tar.gz` (in-place updates). Updates are verified by the SHA-256 published next to the bundle in the same release; the update script runs as root via a single NOPASSWD sudoers exception (`/etc/sudoers.d/nova-update`) that persists on installed systems — unlike the installer escape, which is deleted.
+
+What updates do **not** touch: kernel, bootloader, Debian packages. For those, use `apt-get update && apt-get -y upgrade` as a root user (this may change the image's kiosk configuration — snapshot first), or reinstall from the newest ISO.
+
+If a release predates the bundle assets (≤ v1.0.8), in-place update is not possible and the panel will tell you to reinstall.
+
 ## Optional: persistent NOVA data
 
 By default everything is volatile — a reboot wipes notes, virtual files, and settings.
@@ -147,7 +166,8 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 ## Security notes
 
 - The only user is the locked, sudo-less `nova`; tty1 autologin is the only login path and it goes straight into X.
-- The NOVA Terminal offers a **local bash** mode on this image only, via `nova-agent` (python3, `127.0.0.1:8081`, proxied same-origin under `/__agent/`). It executes commands as the unprivileged `nova` user (locked account, no sudo on an installed system) and is absent from public web deployments — there the Terminal stays a sandboxed interpreter.
+- The NOVA Terminal offers a **local bash** mode on this image only, via `nova-agent` (python3, `127.0.0.1:8081`, proxied same-origin under `/__agent/`). It executes commands as the unprivileged `nova` user and is absent from public web deployments — there the Terminal stays a sandboxed interpreter.
+- The installed system keeps exactly one NOPASSWD sudo path: `nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-update` (Windows-Update-style root-owned updater, SHA-256 verified). The disk installer's escape (`/etc/sudoers.d/nova-install`) is deleted on install. Temporary passwordless sudo elsewhere does not exist.
 - nginx listens on `127.0.0.1:8080` only; nothing is reachable from the network.
 - Chromium runs with default sandboxing (`chromium-sandbox` is installed) as an
   unprivileged user.
@@ -170,6 +190,8 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 | Wi-Fi does not connect | Wired Ethernet works out of the box via NetworkManager. Wi-Fi needs a connection profile; create one on an installed system with `nmtui` (was excluded from the kiosk UI by design). |
 | Installer stopped mid-copy | The disk is left unbootable; rerun the installer and pick the disk again, or restore your previous OS from your backup. |
 | Installed system asks for a disk/partition | Should never happen with default GRUB entries; pick "NOVA OS". "NOVA OS (safe graphics)" adds `nomodeset`. |
+| Update fails with checksum mismatch | Nothing was changed. Check the network, then retry; if it persists, reinstall from the newest ISO. |
+| I want to roll back an update | Boot is unaffected (kernel unchanged). As root: `mv /opt/nova /opt/nova.bad && mv /opt/nova.previous /opt/nova && systemctl restart nginx`. |
 
 ## Honest limitations
 

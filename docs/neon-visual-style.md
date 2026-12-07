@@ -9,7 +9,7 @@ The existing cosmic-dark design is retained and intensified with neon light:
 
 | Area | Neon treatment |
 | --- | --- |
-| Boot screen | Deeper nebula, brighter accent grid, glowing particles, larger halo/ring/logo, luminous title, progress glow and active/completed stage colours |
+| Boot screen | Deeper nebula, brighter accent grid, glowing particles, larger halo/ring/logo, luminous title, progress glow and active/completed stage colours; plus a **neon light animation**: a slow diagonal light beam sweeps the scene, the NOVA title flickers like a neon tube, the logo halo and the tagline glow breathe |
 | Boot preview | Same neon boot layer inside the Settings dialog; carries the user's accent even though it renders outside `.nova-root` |
 | Desktop wallpaper | A static multi-radial neon wash, a thin glowing horizon line and one slow compositor-only drift; hidden on phones, in performance mode, high contrast and reduced motion |
 | Shell / windows | Deeper `--page`, `--glass`, `--window-rgb` and `--line` tokens; accent-tinted glass, focused-window rim light, titlebar sheen, topbar/dock edge glow |
@@ -44,6 +44,9 @@ gets a restrained accent glow rather than dark surfaces.
 - The only animation is one `transform`/`opacity` drift on a single composited layer.
   It is disabled by `prefers-reduced-motion`, NOVA reduced motion, performance mode,
   high contrast, and phone layouts (CSS hides the layer's pseudo-elements).
+- The neon light animation (beam sweep, title flicker, halo/tagline breathing) is gated on
+  `[data-neon='true']`, transform/opacity-only, and fully disabled by reduced motion,
+  NOVA reduced motion and performance mode.
 - All glows are suppressed in performance mode and high contrast via `box-shadow: none`,
   keeping text contrast and focus indicators intact. Light mode surface/text colours
   are unchanged, so readability is preserved.
