@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+#
+# Build nova-os-live.iso — a bootable Debian-based live image that starts NOVA
+# fullscreen (Chromium kiosk) with no user interaction required.
+#
+# Requirements (Debian or Ubuntu host):
+#   sudo apt-get update
+#   sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
+#       grub-pc-bin grub-efi-amd64-bin
+#   Node.js 22+ and npm (to produce the NOVA production build; skipped if dist/ exists)
+#
+# Run as root:
+#   sudo bootable/build-iso.sh
+#
+# Environment overrides:
+#   REPO_ROOT       repository root (default: parent of this script)
+#   WORK_DIR        build scratch directory (default: /tmp/nova-iso-build)
+#   OUTPUT          ISO output path (default: <repo>/out/nova-os-live.iso)
+#   DEBIAN_SUITE    Debian suite (default: bookworm)
+#   DEBIAN_MIRROR   mirror used by debootstrap (default: http://deb.debian.org/debian)
+#   SKIP_NOVA_BUILD=1  use the existing dist/ without rebuilding it
+
+set -euo pipefail
+
+REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+WORK_DIR="${WORK_DIR:-/tmp/nova-iso-build}"
+OUTPUT="${OUTPUT:-${REPO_ROOT}/out/nova-os-live.iso}"
+DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
+DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+ARCH=amd64
+
+log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+[[ ${EUID} -eq 0 ]] || die "run this script as root (e.g. sudo $0)"
+[[ $(uname -m) == "x86_64" ]] || die "this image is amd64-only for now"
+
+for tool in debootstrap mksquashfs xorriso grub-mkrescue; do
+	command -v "$tool" >/dev/null 2>&1 || die "missing '$tool' — install debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin"
+done
+
+# ---------------------------------------------------------------- NOVA build
+if [[ "${SKIP_NOVA_BUILD:-0}" != "1" && ! -d "${REPO_ROOT}/dist" ]]; then
+	log "Building NOVA production bundle (npm ci && npm run build)"
+	command -v npm >/dev/null 2>&1 || die "npm not found; build dist/ first or install Node.js 22+"
+	(cd "${REPO_ROOT}" && npm ci --no-audit --no-fund && npm run build)
+fi
+[[ -f "${REPO_ROOT}/dist/index.html" ]] || die "${REPO_ROOT}/dist/index.html missing — run 'npm run build' first or set SKIP_NOVA_BUILD=1 with a valid dist/"
+
+# ------------------------------------------------------------------- layout
+ROOTFS="${WORK_DIR}/rootfs"
+ISO_ROOT="${WORK_DIR}/iso"
+LIVE_DIR="${ISO_ROOT}/live"
+
+log "Preparing scratch directory ${WORK_DIR}"
+rm -rf "${WORK_DIR}"
+mkdir -p "${ROOTFS}" "${LIVE_DIR}" "$(dirname "${OUTPUT}")"
+
+# ------------------------------------------------------------- bootstrap
+log "debootstrap ${DEBIAN_SUITE} (${ARCH}) from ${DEBIAN_MIRROR} — this downloads ~200 MB"
+debootstrap --arch="${ARCH}" --variant=minbase "${DEBIAN_SUITE}" "${ROOTFS}" "${DEBIAN_MIRROR}"
+
+# Bind mounts, always released (even on failure).
+mount_fs() { mount --bind "$1" "$2"; }
+cleanup() {
+	for m in "${ROOTFS}/dev/pts" "${ROOTFS}/dev" "${ROOTFS}/proc" "${ROOTFS}/sys"; do
+		mountpoint -q "$m" && umount -lf "$m" || true
+	done
+}
+trap cleanup EXIT
+
+mount_fs /dev "${ROOTFS}/dev"
+mount_fs /dev/pts "${ROOTFS}/dev/pts"
+mount -t proc /proc "${ROOTFS}/proc"
+mount -t sysfs /sys "${ROOTFS}/sys"
+
+# --------------------------------------------------------------- configure
+log "Configuring the live rootfs"
+cat > "${ROOTFS}/etc/hostname" <<< 'nova-os'
+cat > "${ROOTFS}/etc/hosts" <<'EOF'
+127.0.0.1	localhost nova-os
+::1		localhost nova-os ip6-localhost ip6-loopback
+EOF
+
+overlay_copy() {
+	# Copy bootable/rootfs/* over the freshly bootstrapped system.
+	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar -xf -)
+}
+overlay_copy
+chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
+
+cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+# Minimal kiosk appliance: kernel + live boot, systemd, X, Openbox, LightDM
+# autologin, nginx on loopback, Chromium as the fullscreen shell.
+apt-get install -y --no-install-recommends \
+	linux-image-amd64 live-boot live-config \
+	systemd-sysv dbus \
+	nginx-light \
+	xserver-xorg-core xserver-xorg-input-all xserver-xorg-video-all xinit xauth \
+	openbox obconf lightdm \
+	chromium chromium-sandbox \
+	fonts-dejavu-core fonts-liberation \
+	curl ca-certificates
+
+# Unprivileged kiosk user. No password, no sudo.
+if ! id nova >/dev/null 2>&1; then
+	useradd --create-home --shell /bin/bash nova
+fi
+passwd -l nova
+usermod -aG video,audio nova || true
+
+# Ship the NOVA production build at /opt/nova (read-only rootfs layer).
+mkdir -p /opt/nova
+chown -R root:root /opt/nova
+chmod -R a+rX /opt/nova
+
+# Serve NOVA with nginx on loopback; enable it and LightDM at boot.
+ln -sf /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
+rm -f /etc/nginx/sites-enabled/default
+systemctl set-default graphical.target
+systemctl enable nginx.service lightdm.service
+
+# Live systems must not require fsck or passwords on first boot.
+# Ensure the live-boot hooks made it into the initramfs.
+update-initramfs -u -k all
+
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt
+CHROOT
+chmod 755 "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
+
+# Provide the NOVA dist to the chroot via a temporary copy.
+mkdir -p "${ROOTFS}/opt/nova"
+cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
+
+chroot "${ROOTFS}" /usr/local/sbin/nova-chroot-setup.sh
+rm -f "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
+
+cleanup
+trap - EXIT
+
+# ---------------------------------------------------------- assemble ISO
+log "Assembling the live filesystem (squashfs)"
+mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp xz -b 1M -noappend -e boot
+
+KERNEL=$(basename "$(ls "${ROOTFS}"/boot/vmlinuz-* | sort -V | tail -n 1)")
+INITRD=$(basename "$(ls "${ROOTFS}"/boot/initrd.img-* | sort -V | tail -n 1)")
+cp "${ROOTFS}/boot/${KERNEL}" "${LIVE_DIR}/vmlinuz"
+cp "${ROOTFS}/boot/${INITRD}" "${LIVE_DIR}/initrd.img"
+
+mkdir -p "${ISO_ROOT}/boot/grub"
+cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
+set default=0
+set timeout=5
+
+menuentry "NOVA OS Live" {
+	linux /live/vmlinuz boot=live quiet splash
+	initrd /live/initrd.img
+}
+
+menuentry "NOVA OS Live (persistent session)" {
+	linux /live/vmlinuz boot=live quiet splash persistence
+	initrd /live/initrd.img
+}
+
+menuentry "NOVA OS Live (safe graphics)" {
+	linux /live/vmlinuz boot=live quiet nomodeset xforcevesa
+	initrd /live/initrd.img
+}
+EOF
+
+log "Creating hybrid BIOS/UEFI ISO"
+grub-mkrescue -o "${OUTPUT}" "${ISO_ROOT}" >/dev/null
+
+( cd "$(dirname "${OUTPUT}")" && sha256sum "$(basename "${OUTPUT}")" > "$(basename "${OUTPUT}").sha256" )
+
+log "Done"
+echo "ISO:     ${OUTPUT}"
+echo "SHA256:  ${OUTPUT}.sha256"

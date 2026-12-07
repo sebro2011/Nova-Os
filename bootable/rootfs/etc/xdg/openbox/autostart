@@ -1,0 +1,28 @@
+#!/bin/sh
+# Openbox autostart for the NOVA live session.
+# lightdm starts after nginx (see systemd drop-in), so the shell is already
+# serving; this loop is a safety net for slow storage.
+# `?kiosk=1` tells NOVA to skip the first-run welcome and boot into the desktop.
+
+NOVA_URL="http://127.0.0.1:8080/?kiosk=1"
+
+i=0
+while [ "$i" -lt 120 ]; do
+    if curl -fsS -o /dev/null "http://127.0.0.1:8080/" 2>/dev/null; then
+        break
+    fi
+    i=$((i + 1))
+    sleep 0.5
+done
+
+exec chromium \
+    --kiosk \
+    --app="$NOVA_URL" \
+    --no-first-run \
+    --noerrdialogs \
+    --disable-session-crashed-bubble \
+    --disable-infobars \
+    --disable-translate \
+    --disable-features=TranslateUI \
+    --autoplay-policy=no-user-gesture-required \
+    --check-for-update-interval=31536000

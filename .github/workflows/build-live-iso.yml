@@ -1,0 +1,60 @@
+name: Build NOVA OS Live ISO
+
+# Produces bootable/out artifacts:
+#   nova-os-live.iso         hybrid BIOS/UEFI live image (Debian + NOVA kiosk)
+#   nova-os-live.iso.sha256  checksum
+#
+# Runs on GitHub-hosted runners because building the image needs root + Debian
+# mirror access, which the project sandbox does not have. Triggered manually or
+# by pushing a `nova-os-v*` tag (tags also publish a GitHub Release).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'nova-os-v*'
+
+permissions:
+  contents: write # needed to create the release on tags
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify (typecheck + lint + tests)
+        run: npm run typecheck && npm run lint && npm test
+
+      - name: Build NOVA production bundle
+        run: npm run build
+
+      - name: Install image build tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
+            grub-pc-bin grub-efi-amd64-bin
+
+      - name: Build the live ISO
+        run: sudo SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-os-live-iso
+          path: out/nova-os-live.iso*
+          retention-days: 14
+
+      - name: Attach ISO to a GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
