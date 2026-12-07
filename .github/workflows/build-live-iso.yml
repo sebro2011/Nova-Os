@@ -15,7 +15,8 @@ on:
       - 'nova-os-v*'
 
 permissions:
-  contents: write # needed to create the release on tags
+  contents: write # release + commit comments (failure log self-report)
+  pull-requests: write
 
 jobs:
   build:
@@ -44,7 +45,22 @@ jobs:
             grub-pc-bin grub-efi-amd64-bin
 
       - name: Build the live ISO
-        run: sudo SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          sudo SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
+          code=$?
+          tail -n 120 /tmp/iso-build.log
+          if [ "$code" -ne 0 ]; then
+            # The Actions log endpoint is not reachable from every client; make
+            # the failure self-reporting by posting the tail to the commit.
+            printf 'ISO build failed (exit %s). Last 55 KB of the log:\n\n```\n' "$code" > /tmp/comment.md
+            tail -c 55000 /tmp/iso-build.log >> /tmp/comment.md
+            printf '\n```\n' >> /tmp/comment.md
+            gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/comment.md || true
+            exit "$code"
+          fi
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4

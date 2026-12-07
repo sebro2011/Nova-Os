@@ -26,7 +26,7 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 WORK_DIR="${WORK_DIR:-/tmp/nova-iso-build}"
 OUTPUT="${OUTPUT:-${REPO_ROOT}/out/nova-os-live.iso}"
 DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
-DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
 ARCH=amd64
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
