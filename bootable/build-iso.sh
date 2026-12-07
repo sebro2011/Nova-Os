@@ -152,7 +152,7 @@ systemctl enable nginx.service
 # cannot reach the desktop (the workflow posts the log on failure).
 id nova
 grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf
-systemctl cat getty@tty1.service | grep -q -- '--autologin nova'
+test -L /lib/systemd/system/getty.target.wants/getty@tty1.service
 test -x /usr/bin/xinit
 test -x /usr/bin/openbox-session
 chromium --version
