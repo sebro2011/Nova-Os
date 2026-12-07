@@ -39,6 +39,7 @@ A lightweight, responsive, local-first desktop environment that runs entirely in
 | Structured data | Native IndexedDB (`nova-web-os`) |
 | Preferences | LocalStorage (`nova.preferences.v1`) |
 | Tests | Vitest, jsdom, Testing Library setup |
+| Linting | ESLint (flat config), typescript-eslint, react-hooks plugin |
 | Deployment | Static Vite output on Vercel |
 
 ## Local setup
@@ -64,6 +65,7 @@ Vite listens on `0.0.0.0:5173`. Open the local URL printed by Vite. Do not commi
 
 ```bash
 npm run typecheck
+npm run lint
 npm test
 npm run build
 npm run preview
@@ -104,6 +106,7 @@ Nova-Os/
 │   ├── main.tsx              # Application entry point
 │   └── types.ts              # Shared data and window contracts
 ├── index.html
+├── eslint.config.js
 ├── package.json
 ├── tailwind.config.js
 ├── tsconfig*.json
@@ -216,12 +219,13 @@ For the target Windows 10 PC (Intel Core i5-3330, 8 GB RAM, GTX 960 2 GB), use a
 Executed for the current implementation. The original module audit, file map, review evidence, and deployment checklist are in [`docs/major-upgrade-review.md`](docs/major-upgrade-review.md); the boot/desktop animation audit and design are in [`docs/boot-and-desktop-animation.md`](docs/boot-and-desktop-animation.md):
 
 - `npm run typecheck` — passed
-- `npm test` — **53 test files, 185 tests passed** (including the new boot/desktop lifecycle, real initialization/watchdog, preference migration, wallpaper cache, neon visual-style toggle and preview tests, plus startup/reduced-motion behavior, reversible window snapping, minimized-app state preservation, real Task Manager states/actions, accessible context menus and search, notification clock preferences, Browser stop/reload and website launch intents, external navigation, fullscreen/offline handling, embedding policies, Notes autosave races, Files close guards, IndexedDB v3 website persistence and legacy restore preservation, modal focus, Dock limits, App Center management, Media object URLs, YouTube adaptation, responsive windows, website validation, and version 1 backup compatibility)
+- `npm run lint` — passed (0 errors; `react-hooks/exhaustive-deps` warnings remain tracked as warnings)
+- `npm test` — **61 test files, 226 tests passed** (including the new boot/desktop lifecycle, real initialization/watchdog, preference migration, wallpaper cache, neon visual-style toggle and preview tests, plus startup/reduced-motion behavior, reversible window snapping, minimized-app state preservation, real Task Manager states/actions, accessible context menus and search, notification clock preferences, Browser stop/reload and website launch intents, external navigation, fullscreen/offline handling, embedding policies, Notes autosave races, Files close guards, IndexedDB v3 website persistence and legacy restore preservation, modal focus, Dock limits, App Center management, Media object URLs, YouTube adaptation, responsive windows, website validation, and version 1 backup compatibility, plus spreadsheet formula remapping on column insert/delete/quoted rename, preference-driven registry sync, Dock running-app slot eviction, AppErrorBoundary recovery, Taskbar/StartMenu interactions, image helpers, website-shortcut cache copies, and `formatBytes`)
 - `npm run build` — passed; static output generated. Vite still reports the pre-existing large lazy Writer/PDF chunks (unrelated to startup)
-- `npm run test:pwa` — manifest, real PNG dimensions, maskable assets, worker boundaries, update-cache headers, and production artifacts validated
+- `npm run test:pwa` — manifest, real PNG dimensions, maskable assets, worker boundaries (cache version `v2`), update-cache headers, and production artifacts validated
 - Production preview HTTP smoke — app, SPA fallback, manifest, worker, and icons returned 200; `node --check public/sw.js` passed; boot and reveal CSS are present in the production bundle
 - `git diff --check` — passed
-- `npm audit --audit-level=high` — 0 vulnerabilities in the current lockfile
+- `npm audit --audit-level=high` — 0 vulnerabilities after `npm audit fix` (dompurify 3.5.1, ws 8.23.1 in the lockfile)
 - Source scan — the upgrade added no network requests, tracking, `eval`, `Function` constructor, or shell-execution APIs; pre-existing `innerHTML` use remains confined to the sanitized Writer import/print paths
 
 These results describe the checks actually run in the implementation environment, not a guarantee for every browser or device. Run the commands again after changes. No local browser executable was available for this implementation pass, so real-browser visual, screen-reader, install prompt, and offline-device behavior were not claimed as tested.
@@ -240,6 +244,8 @@ These results describe the checks actually run in the implementation environment
 - Notifications are session-only; there is no push service, cloud sync, account system, or multi-device synchronization.
 - NOVA is not a native Android/iOS package. Installation and standalone behavior vary by browser. Offline support covers the cached app shell and previously loaded same-origin app assets, not arbitrary external websites or never-loaded lazy chunks.
 - One window instance per built-in app is currently used; multiple different apps can be arranged simultaneously.
+- Office Writer/Spreadsheet/Presentation documents autosave on a short debounce plus beforeunload; a tab closed within that window can lose the last keystrokes. A close-time confirmation while a save is still pending is planned.
+- The interface is English-only; no internationalization framework or translation files are included yet.
 
 ## Deploy to Vercel
 

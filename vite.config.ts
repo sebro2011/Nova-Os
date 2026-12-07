@@ -28,5 +28,8 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: true,
     restoreMocks: true,
+    // jsdom environment setup dominates the runtime; vmThreads reuses one
+    // environment per worker instead of forking a process per file.
+    pool: 'vmThreads',
   },
 });

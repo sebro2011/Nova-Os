@@ -1,5 +1,7 @@
 # NOVA major upgrade — audit and final review
 
+> **Historical snapshot.** This audit dates from 2026-11-01. Test totals, vulnerability counts, and file-state claims below describe that point in time; current verification numbers live in the Verification section of `README.md`.
+
 - Date: 2026-11-01
 - Branch: `arena/86002efe-nova-os`
 - Pull request base: `main` (`d4aeaf1`)

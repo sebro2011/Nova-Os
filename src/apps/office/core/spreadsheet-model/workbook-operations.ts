@@ -1,4 +1,4 @@
-import { cellAddressToCoords, coordsToCellAddress, columnNumberToName } from './cell-address';
+import { cellAddressToCoords, coordsToCellAddress, columnNameToNumber, columnNumberToName } from './cell-address';
 import { WorkbookFormulaEngine, formulaDisplayValue, isFormulaError } from './formula-engine';
 import { createWorkbookSheet, validateWorkbookDocument, type SheetChart, type WorkbookDocument, type WorkbookSheet } from './workbook-model';
 
@@ -38,10 +38,20 @@ function remapFormula(value: string, currentSheet: string, targetSheet: string, 
     strings.push(text);
     return `\uE000${strings.length - 1}\uE001`;
   });
-  const reference = /(^|[^A-Za-z0-9_])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?(\$?)([A-Z]{1,2})(\$?)([1-9]\d{0,2})(?![A-Za-z0-9_])/g;
+  // Case-insensitive: the formula lexer accepts lowercase references (a1, sum(a1:b2)),
+  // and cell values are stored exactly as typed, so remapping must match them too.
+  const reference = /(^|[^A-Za-z0-9_])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?(\$?)([A-Z]{1,2})(\$?)([1-9]\d{0,2})(?![A-Za-z0-9_])/gi;
   const remapped = protectedFormula.replace(reference, (_match, leading: string, prefix: string | undefined, dollarColumn: string, column: string, dollarRow: string, row: string) => {
     if (formulaSheetName(prefix, currentSheet).toLocaleLowerCase() !== targetSheet.toLocaleLowerCase()) return _match;
-    const oldValue = Number(change.axis === 'row' ? row : column);
+    let oldValue: number;
+    if (change.axis === 'row') {
+      oldValue = Number(row);
+    } else {
+      const columnName = column.toUpperCase();
+      // Defensive: never let an exotic case-folded match throw out of a grid operation.
+      if (!/^[A-Z]{1,2}$/.test(columnName)) return _match;
+      oldValue = columnNameToNumber(columnName);
+    }
     const nextValue = mappedCoordinate(oldValue, change);
     if (nextValue === null) return `${leading}#REF!`;
     const nextColumn = change.axis === 'column' ? columnNumberToName(nextValue) : column;
@@ -160,7 +170,7 @@ function renameFormulaSheet(value: string, previousName: string, nextName: strin
     return `\uE000${strings.length - 1}\uE001`;
   });
   const nextPrefix = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(nextName) ? `${nextName}!` : `'${nextName.replace(/'/g, "''")}'!`;
-  const reference = /(^|[^A-Za-z0-9_])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)(?=\$?[A-Z]{1,2}\$?[1-9]\d{0,2}(?![A-Za-z0-9_]))/g;
+  const reference = /(^|[^A-Za-z0-9_])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)(?=\$?[A-Z]{1,2}\$?[1-9]\d{0,2}(?![A-Za-z0-9_]))/gi;
   return protectedFormula.replace(reference, (match, leading: string, prefix: string) => (
     formulaSheetName(prefix, '').toLocaleLowerCase() === previousName.toLocaleLowerCase() ? `${leading}${nextPrefix}` : match
   )).replace(/\uE000(\d+)\uE001/g, (_match, index: string) => strings[Number(index)]);

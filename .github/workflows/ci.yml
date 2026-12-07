@@ -25,6 +25,8 @@ jobs:
         run: npm ci
       - name: Type-check
         run: npm run typecheck
+      - name: Lint
+        run: npm run lint
       - name: Run unit tests
         run: npm test
       - name: Build production site

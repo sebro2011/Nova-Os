@@ -17,7 +17,24 @@ export function Dock({ windows, activeAppId, onOpen, onLauncher, launcherExpande
   const isPhone = usePhoneLayout();
   const runningIds = windows.map((item) => item.appId);
   const orderedIds = isPhone ? [...runningIds, ...preferences.dockPinned] : [...preferences.dockPinned, ...runningIds];
-  const appIds = [...new Set(orderedIds)].filter((id) => id !== 'app-center' && !preferences.removedApps.includes(id)).slice(0, isPhone ? 4 : 9);
+  const limit = isPhone ? 4 : 9;
+  const runningSet = new Set(runningIds);
+  const appIds: AppId[] = [];
+  for (const id of new Set(orderedIds)) {
+    if (id === 'app-center' || preferences.removedApps.includes(id as AppId)) continue;
+    if (appIds.length < limit) {
+      appIds.push(id);
+      continue;
+    }
+    // A running app must stay visible: evict the last idle pin to make room.
+    if (!runningSet.has(id)) continue;
+    let idleIndex = -1;
+    for (let index = appIds.length - 1; index >= 0; index -= 1) {
+      if (!runningSet.has(appIds[index])) { idleIndex = index; break; }
+    }
+    if (idleIndex >= 0) appIds.splice(idleIndex, 1);
+    if (appIds.length < limit) appIds.push(id);
+  }
 
   return (
     <footer className="desktop-dock-footer pointer-events-none relative z-[500] flex h-[74px] shrink-0 items-center justify-center px-3 pb-3 pt-1">

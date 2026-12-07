@@ -191,6 +191,8 @@ export default function FilesApp() {
       notify({ title: 'Protected folder', message: 'The NOVA and Home folders cannot be deleted.', tone: 'warning' });
       return;
     }
+    // Only the edited file's trash action may close the editor, and only with consent.
+    if (editorFileId === selected.id && editorDirty && !window.confirm('Move this file to Trash and discard unsaved text changes?')) return;
     try {
       const ids = getDescendantIds(selected.id, files);
       const now = new Date().toISOString();
@@ -198,7 +200,7 @@ export default function FilesApp() {
       await putRecords('files', updated);
       setFiles((current) => current.map((file) => updated.find((change) => change.id === file.id) ?? file));
       setSelectedId(null);
-      setEditorFileId(null);
+      if (editorFileId === selected.id) setEditorFileId(null);
       notify({ title: 'Moved to Trash', message: `${selected.name} can be restored from Trash.`, tone: 'success' });
     } catch (caught) {
       notify({ title: 'Could not move item to Trash', message: errorMessage(caught), tone: 'error' });
@@ -225,13 +227,18 @@ export default function FilesApp() {
   };
 
   const deleteForever = async () => {
-    if (!selected || !window.confirm(`Permanently delete “${selected.name}”? This cannot be undone.`)) return;
+    if (!selected) return;
+    const ids = [...getDescendantIds(selected.id, files)];
+    const closesDirtyEditor = Boolean(editorFileId && ids.includes(editorFileId)) && editorDirty;
+    const prompt = closesDirtyEditor
+      ? `Permanently delete “${selected.name}” and discard the unsaved text changes in the open editor? This cannot be undone.`
+      : `Permanently delete “${selected.name}”? This cannot be undone.`;
+    if (!window.confirm(prompt)) return;
     try {
-      const ids = [...getDescendantIds(selected.id, files)];
       await deleteRecords('files', ids);
       setFiles((current) => current.filter((file) => !ids.includes(file.id)));
       setSelectedId(null);
-      setEditorFileId(null);
+      if (editorFileId && ids.includes(editorFileId)) setEditorFileId(null);
     } catch (caught) {
       notify({ title: 'Permanent delete failed', message: errorMessage(caught), tone: 'error' });
     }
