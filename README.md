@@ -4,7 +4,7 @@
 
 A lightweight, responsive, local-first desktop environment that runs entirely in a modern browser. Built with React, TypeScript, Vite, Tailwind CSS, Lucide icons, and selectively used Framer Motion. No account, paid API, or backend is required for core features.
 
-> NOVA is a web application, not an installed operating system. It does not modify Windows partitions, the bootloader, BIOS, or security settings.
+> NOVA is a web application, not a conventional operating system. It does not modify Windows partitions, the bootloader, BIOS, or security settings. A separate [bootable live image](bootable/README.md) can run NOVA fullscreen on real hardware from a USB stick; it never writes to the internal disk either.
 
 ## Features
 
@@ -178,6 +178,15 @@ The production build includes a web app manifest, 192/512 px PNG icons, a maskab
 - IndexedDB records and localStorage preferences remain in their normal browser stores; the worker does not copy them into Cache Storage.
 - A waiting worker is activated only after the user chooses **Update and reload**. Updating does not intentionally clear user data.
 - Service-worker registration is disabled during Vite development. Test offline behavior with `npm run build` followed by `npm run preview` in a service-worker-capable browser.
+
+## Bootable live image (USB / ISO)
+
+NOVA can also boot on real hardware. The repository ships [`bootable/`](bootable/README.md): a build pipeline that produces `nova-os-live.iso` — a minimal Debian-based live Linux whose only job is to serve the NOVA production build locally (nginx on loopback, never exposed to the network) and open it fullscreen in Chromium kiosk mode. GRUB boots it on BIOS and UEFI; your internal disk is never touched. An optional second ext4 partition labeled `persistence` keeps NOVA data across reboots.
+
+- **Build it yourself** on a Debian/Ubuntu host: `sudo bootable/build-iso.sh` (see [`bootable/README.md`](bootable/README.md) for requirements, flashing with `dd`/Rufus/balenaEtcher, Secure Boot caveats, and persistence setup).
+- **Or let CI build it**: the `Build NOVA OS Live ISO` GitHub Actions workflow (`.github/workflows/build-live-iso.yml`) builds and verifies the image on every manual run and publishes `nova-os-live.iso` plus a SHA-256 checksum as a release asset for tags matching `nova-os-v*`.
+
+NOVA inside the live image keeps the same security model as the web build; the image itself is an appliance, not a general-purpose OS. x86_64 only.
 
 ## Security model
 

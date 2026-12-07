@@ -29,3 +29,6 @@ Thumbs.db
 
 # Vercel local state
 .vercel/
+
+# Bootable live image build output (ISO artifacts)
+out/

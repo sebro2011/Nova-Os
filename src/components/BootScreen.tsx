@@ -4,6 +4,7 @@ import { ArrowRight, Database, ShieldCheck, Sparkles } from 'lucide-react';
 import { NovaLogo } from './NovaLogo';
 import { BootBackdrop, BootSequencePanel } from './boot/BootAnimation';
 import { WELCOME_KEY } from '../lib/preferences';
+import { isKioskMode } from '../lib/kiosk';
 import { playStartupSound } from '../lib/startupSound';
 import { useNovaMotion } from '../hooks/useNovaMotion';
 import { BOOT_ANIMATION_FALLBACK_MS } from '../lib/boot';
@@ -25,6 +26,7 @@ export function BootScreen({ onComplete, wallpaperUrl, sequence = READY_SEQUENCE
   const { preferences, bootAnimation, effects, neonGlow } = useNovaMotion();
   const animated = bootAnimation;
   const [firstVisit] = useState(() => {
+    if (isKioskMode()) return false; // live image / kiosk: boot straight into the desktop
     try {
       return localStorage.getItem(WELCOME_KEY) !== '1';
     } catch {
