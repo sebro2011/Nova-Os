@@ -1,6 +1,18 @@
-const SHELL_CACHE = 'nova-shell-v1';
-const STATIC_CACHE = 'nova-static-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+// Bump CACHE_VERSION whenever cached public/ assets or shell behavior change so
+// every update drops stale copies instead of serving them cache-first forever.
+const CACHE_VERSION = 'v2';
+const SHELL_CACHE = `nova-shell-${CACHE_VERSION}`;
+const STATIC_CACHE = `nova-static-${CACHE_VERSION}`;
+const SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/apple-touch-icon.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL)));

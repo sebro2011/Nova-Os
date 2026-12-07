@@ -1,5 +1,7 @@
 # NOVA Office Suite — architecture and implementation plan
 
+> **Historical snapshot.** This plan dates from 2026-11-01. Implementation counts and test totals below describe that point in time; current verification numbers live in the Verification section of `README.md`.
+
 - Date: 2026-11-01
 - Branch: `arena/d1410e3c-nova-os` (fixed by the session; no additional branch was created)
 

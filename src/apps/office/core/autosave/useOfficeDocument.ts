@@ -173,7 +173,14 @@ export function useOfficeDocument<K extends OfficeDocumentKind>(kind: K) {
   useEffect(() => {
     const guard = (event: Event) => {
       const detail = (event as CustomEvent<{ appId?: string }>).detail;
-      if (detail?.appId === kind) void flushRef.current();
+      if (detail?.appId !== kind) return;
+      // Unsaved edits (pending debounce or a failed save) need an explicit decision
+      // before the window closes; otherwise a final background save is attempted.
+      if (dirtyRef.current && !window.confirm('This document has changes that are not saved yet. Close anyway? NOVA will still attempt a final save in the background.')) {
+        event.preventDefault();
+        return;
+      }
+      void flushRef.current();
     };
     const unload = () => void flushRef.current();
     window.addEventListener('nova:before-close-window', guard);

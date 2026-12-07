@@ -20,7 +20,10 @@ describe('presentation operations', () => {
 
   it('changes layouts without discarding existing text and applies a complete theme', () => {
     const document = createPresentationDocument();
-    document.slides[0].objects[0].type === 'text' && (document.slides[0].objects[0].text = 'NOVA roadmap');
+    const firstObject = document.slides[0].objects[0];
+    if (firstObject.type === 'text') {
+      firstObject.text = 'NOVA roadmap';
+    }
     const arranged = applySlideLayout(document.slides[0], 'two-column', 'light');
     expect(arranged.layout).toBe('two-column');
     expect(arranged.objects.filter((object) => object.type === 'text')[0]).toMatchObject({ text: 'NOVA roadmap', width: 84 });

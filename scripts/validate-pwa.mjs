@@ -22,6 +22,14 @@ assert.match(worker, /SKIP_WAITING/);
 assert.match(worker, /request\.mode === 'navigate'/);
 assert.match(worker, /url\.origin !== self\.location\.origin/);
 assert.doesNotMatch(worker, /indexedDB|localStorage/);
+// Cache names must be versioned so an updated worker never inherits stale caches,
+// and every manifest/HTML-referenced public asset must be part of the shell list.
+assert.match(worker, /const CACHE_VERSION = 'v\d+'/);
+assert.match(worker, /nova-shell-\$\{CACHE_VERSION\}/);
+assert.match(worker, /nova-static-\$\{CACHE_VERSION\}/);
+for (const asset of ['/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/icons/apple-touch-icon.png', '/manifest.webmanifest']) {
+  assert.ok(worker.includes(`'${asset}'`), `sw.js shell list must prefetch ${asset}`);
+}
 const html = readFileSync('index.html', 'utf8');
 assert.match(html, /rel="manifest"/);
 assert.match(html, /apple-touch-icon/);

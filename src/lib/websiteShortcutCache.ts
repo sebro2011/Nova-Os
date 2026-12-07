@@ -15,7 +15,9 @@ export function primeWebsiteShortcuts(records: WebsiteShortcut[]): void {
 }
 
 export function getPrimedWebsiteShortcuts(): WebsiteShortcut[] | null {
-  return primed;
+  // Callers feed this straight into React state; hand out a copy so a consumer
+  // mutation can never corrupt the shared boot cache.
+  return primed ? [...primed] : null;
 }
 
 export function clearPrimedWebsiteShortcuts(): void {
