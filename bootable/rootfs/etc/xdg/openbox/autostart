@@ -1,8 +1,8 @@
 #!/bin/sh
 # Openbox autostart for the NOVA live session.
-# lightdm starts after nginx (see systemd drop-in), so the shell is already
-# serving; this loop is a safety net for slow storage.
-# `?kiosk=1` tells NOVA to skip the first-run welcome and boot into the desktop.
+# A self-healing kiosk: wait (briefly) for the loopback NOVA server, then keep
+# Chromium running forever in kiosk mode. If Chromium ever exits, it is
+# restarted after two seconds. `?kiosk=1` makes NOVA skip the first-run welcome.
 
 NOVA_URL="http://127.0.0.1:8080/?kiosk=1"
 
@@ -15,14 +15,22 @@ while [ "$i" -lt 120 ]; do
     sleep 0.5
 done
 
-exec chromium \
-    --kiosk \
-    --app="$NOVA_URL" \
-    --no-first-run \
-    --noerrdialogs \
-    --disable-session-crashed-bubble \
-    --disable-infobars \
-    --disable-translate \
-    --disable-features=TranslateUI \
-    --autoplay-policy=no-user-gesture-required \
-    --check-for-update-interval=31536000
+(
+    while true; do
+        chromium \
+            --kiosk \
+            --app="$NOVA_URL" \
+            --no-first-run \
+            --noerrdialogs \
+            --disable-session-crashed-bubble \
+            --disable-infobars \
+            --disable-translate \
+            --disable-features=TranslateUI \
+            --autoplay-policy=no-user-gesture-required \
+            --check-for-update-interval=31536000 \
+            >>/home/nova/chromium.log 2>&1
+        sleep 2
+    done
+) &
+
+exit 0
