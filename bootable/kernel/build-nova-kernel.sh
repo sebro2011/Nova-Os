@@ -21,6 +21,9 @@ rm -rf "${WORK}"
 mkdir -p "${WORK}"
 log "Extracting ${KERNEL_TARBALL}"
 tar -xf "${KERNEL_TARBALL}" -C "${WORK}" --strip-components=1
+# Removing the tarball right after extraction saves ~150 MB regardless of
+# how the rest of the build goes.
+rm -f "${KERNEL_TARBALL}" 
 
 BASE_CONFIG="$(ls -1 /boot/config-*-amd64 | sort -V | tail -n 1)"
 [[ -f "${BASE_CONFIG}" ]] || die "stock kernel config not found in /boot"
@@ -57,6 +60,14 @@ apt-get purge -y "linux-image-6.1*-amd64" linux-image-amd64 linux-source-6.1 \
 	libdw-dev libelf-dev libncurses-dev libssl-dev || true
 apt-get autoremove --purge -y
 apt-get clean
+
+# The kernel build tree and produced packages are not part of the OS — remove
+# them (this is what blew the 4 GiB squashfs cap on the v1.0.10 attempt).
+log "Removing the kernel build tree and produced packages"
+rm -rf "${WORK}" /usr/src/linux-source-6.1.tar.* \
+	/usr/src/linux-image-*-nova-os*.deb \
+	/usr/src/linux-headers-*-nova-os*.deb \
+	/usr/src/linux-libc-dev*.deb
 
 ls -1 /boot/vmlinuz-*nova-os* >/dev/null 2>&1 || die "nova kernel missing from /boot after install"
 log "NOVA kernel installed: $(ls -1 /boot/ | grep nova-os | tr '\n' ' ')"
