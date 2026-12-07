@@ -27,7 +27,7 @@ export type NovaLanguage = 'en' | 'si' | 'ta';
 
 export interface AppLaunchIntent {
   recordId?: string;
-  section?: 'appearance' | 'system' | 'data' | 'about';
+  section?: 'appearance' | 'system' | 'data' | 'about' | 'updates';
   url?: string;
 }
 

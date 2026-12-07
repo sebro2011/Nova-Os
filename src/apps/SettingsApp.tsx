@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Check, Database, Download, Gauge, HardDrive, Info, Monitor, Moon,
+  Check, CloudDownload, Database, Download, Gauge, HardDrive, Info, Monitor, Moon,
   Palette, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, Upload, X,
 } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
@@ -16,9 +16,10 @@ import type { NovaBackup } from '../types';
 import { WallpaperPicker } from '../components/WallpaperPicker';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { createRasterIconDataUrl } from '../lib/image';
+import UpdatesPanel from './UpdatesPanel';
 import './SettingsApp.css';
 
-type Tab = 'appearance' | 'system' | 'data' | 'about';
+type Tab = 'appearance' | 'system' | 'data' | 'about' | 'updates';
 
 function ToggleRow({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: () => void }) {
   return <div className="settings-row"><div className="settings-row-copy"><h4 className="settings-row-title">{title}</h4><p className="settings-row-description">{description}</p></div><button className={`toggle-switch relative h-6 w-11 shrink-0 rounded-full border transition-colors ${checked ? 'border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--accent-rgb),0.35)]' : 'border-ink/10 bg-ink/[0.06]'}`} role="switch" aria-checked={checked} aria-label={title} onClick={onChange}><span className={`absolute left-[3px] top-[3px] h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-[22px]' : 'translate-x-0'}`} /></button></div>;
@@ -165,6 +166,7 @@ export default function SettingsApp() {
     { id: 'system' as const, label: 'System', icon: SlidersHorizontal },
     { id: 'data' as const, label: 'Data', icon: Database },
     { id: 'about' as const, label: 'About', icon: Info },
+    { id: 'updates' as const, label: 'Updates', icon: CloudDownload },
   ];
 
   return (
@@ -249,6 +251,11 @@ export default function SettingsApp() {
             <input ref={importRef} type="file" className="hidden" accept=".json,application/json" onChange={(event) => { void readImport(event.target.files?.[0]); event.target.value = ''; }} />
             <section className="nova-card mt-4 p-4"><div className="flex items-center gap-2"><HardDrive size={16} className="accent-text" /><h3 className="text-xs font-semibold text-ink/70">Browser-reported storage</h3><button className="icon-button ml-auto h-7 w-7" onClick={() => void refreshStorage()} aria-label="Refresh storage estimate"><RefreshCw size={13} /></button></div>{storageInfo ? <><div className="mt-4 h-1.5 overflow-hidden rounded-full bg-ink/[0.06]"><div className="h-full rounded-full bg-gradient-to-r from-nova-blue to-nova-violet" style={{ width: `${storageInfo.quota ? Math.max(1, Math.min(100, storageInfo.usage / storageInfo.quota * 100)) : 1}%` }} /></div><div className="mt-2.5 flex justify-between text-[10px] text-muted"><span>{formatBytes(storageInfo.usage)} used by this origin (estimate)</span><span>{formatBytes(storageInfo.quota)} available quota</span></div><p className="mt-3 text-[10px] text-muted">Persistent storage: <span className={storageInfo.persisted ? 'text-emerald-300/70' : 'text-amber-300/70'}>{storageInfo.persisted ? 'granted' : 'not granted'}</span></p></> : <p className="mt-3 text-[10px] text-muted">Storage estimate is loading or unavailable.</p>}<button className="nova-button nova-button-secondary mt-4 h-8 min-h-8 text-[10px]" onClick={() => void requestPersistence()}>Request persistent storage</button><p className="mt-2 text-[9px] leading-4 text-muted">The browser decides whether to grant this. It does not prevent manual site-data deletion or replace backups.</p></section>
             <div className="mt-4 rounded-xl border border-amber-300/15 bg-amber-300/[0.035] p-3.5 text-[10px] leading-5 text-amber-100/40"><strong className="text-amber-100/65">Privacy note:</strong> backups are unencrypted JSON and can contain personal notes, events, file contents, and browsing addresses. Store them carefully.</div>
+          </>}
+
+          {tab === 'updates' && <>
+            <p className="eyebrow">WINDOWS-UPDATE STYLE</p><h2 className="mt-1.5 text-xl font-semibold">Updates</h2><p className="mt-1.5 text-[11px] leading-5 text-muted">NOVA OS can update itself from this machine — the way Windows Update does. Downloads are verified before anything changes, and your local data is never touched.</p>
+            <div className="mt-5"><UpdatesPanel /></div>
           </>}
 
           {tab === 'about' && <>

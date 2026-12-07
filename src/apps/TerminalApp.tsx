@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight, LockKeyhole } from 'lucide-react';
 import { useLauncher } from '../context/LaunchContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { getAllRecords, initializeDatabase } from '../lib/db';
+import { execOnAgent, probeNovaAgentWithTimeout } from '../lib/novaAgent';
 import { executeTerminalCommand } from '../lib/terminal';
 import type { FileNode } from '../types';
 
@@ -15,25 +16,6 @@ interface TerminalLine {
 let nextLineId = 1;
 
 type ShellMode = 'checking' | 'local' | 'sandbox';
-
-interface AgentExecResult { stdout: string; stderr: string; code: number; }
-
-async function probeAgent(signal: AbortSignal): Promise<boolean> {
-  const response = await fetch('/__agent/health', { signal, cache: 'no-store' });
-  if (!response.ok) return false;
-  const payload: unknown = await response.json();
-  return typeof payload === 'object' && payload !== null && (payload as { ok?: unknown }).ok === true;
-}
-
-async function execLocal(command: string): Promise<AgentExecResult> {
-  const response = await fetch('/__agent/exec', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command }),
-  });
-  if (!response.ok) throw new Error(`local agent returned HTTP ${response.status}`);
-  return response.json() as Promise<AgentExecResult>;
-}
 
 export default function TerminalApp() {
   const [lines, setLines] = useState<TerminalLine[]>([
@@ -55,19 +37,14 @@ export default function TerminalApp() {
   // sandboxed interpreter. The probe never blocks typing for long.
   useEffect(() => {
     let cancelled = false;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 900);
-    probeAgent(controller.signal)
-      .then((available) => {
-        if (cancelled) return;
-        setMode(available ? 'local' : 'sandbox');
-        if (available) {
-          setLines((current) => [...current, { id: nextLineId++, text: "Local bash agent detected · commands run as the unprivileged 'nova' user on this machine. 'clear' clears the screen.", kind: 'system' as const }].slice(-500));
-        }
-      })
-      .catch(() => { if (!cancelled) setMode('sandbox'); })
-      .finally(() => window.clearTimeout(timer));
-    return () => { cancelled = true; window.clearTimeout(timer); controller.abort(); };
+    probeNovaAgentWithTimeout(900).then((available) => {
+      if (cancelled) return;
+      setMode(available ? 'local' : 'sandbox');
+      if (available) {
+        setLines((current) => [...current, { id: nextLineId++, text: "Local bash agent detected · commands run as the unprivileged 'nova' user on this machine. 'clear' clears the screen.", kind: 'system' as const }].slice(-500));
+      }
+    });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -76,7 +53,7 @@ export default function TerminalApp() {
 
   const runLocal = async (command: string) => {
     if (command === 'clear') { setLines([]); return; }
-    const result = await execLocal(command);
+    const result = await execOnAgent(command);
     const output: TerminalLine[] = [];
     const append = (text: string, kind: TerminalLine['kind']) => {
       for (const raw of text.split('\n')) {

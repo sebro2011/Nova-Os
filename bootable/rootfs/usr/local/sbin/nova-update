@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""nova-update — Windows-Update-style in-place updater for NOVA OS.
+
+Usage:
+  nova-update --check    Print one JSON line:
+                         {"current": str, "latest": str,
+                          "bundleAvailable": bool, "updateAvailable": bool}
+  nova-update --apply    Download the latest released NOVA app bundle
+                         (nova-app-<tag>.tar.gz + .sha256 from GitHub Releases),
+                         verify it, atomically swap NOVA's web root, keep one
+                         rollback copy, reload nginx, and print one JSON line:
+                         {"ok": true, "version": str, "backup": str}
+
+The updater replaces only the NOVA web application bundle (/opt/nova) plus the
+version marker (/etc/nova-os-version). Kernel, systemd units, and packages are
+not touched — run `apt-get update && apt-get upgrade` as root for those.
+
+Notes:
+  * A live USB without a persistence partition loses the update on reboot.
+    Systems installed to a disk keep it permanently.
+  * Only the sha256 published next to the bundle in the same GitHub Release is
+    trusted; the download happens over HTTPS from github.com.
+  * Rollback copy lives at /opt/nova.previous. To roll back manually:
+      systemctl stop nginx && rm -rf /opt/nova && mv /opt/nova.previous /opt/nova
+      && systemctl start nginx
+
+Environment overrides (used by the build and by tests):
+  NOVA_UPDATE_API     release metadata URL (default: the latest release of sebro2011/Nova-Os)
+  NOVA_OPT_DIR        web root to swap (default: /opt/nova)
+  NOVA_VERSION_FILE   version marker path (default: /etc/nova-os-version)
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+REPO = os.environ.get("NOVA_UPDATE_REPO", "sebro2011/Nova-Os")
+API = os.environ.get("NOVA_UPDATE_API", f"https://api.github.com/repos/{REPO}/releases/latest")
+OPT_DIR = os.environ.get("NOVA_OPT_DIR", "/opt/nova")
+VERSION_FILE = os.environ.get("NOVA_VERSION_FILE", "/etc/nova-os-version")
+TIMEOUT = 30
+
+
+def emit(payload, code=0):
+    print(json.dumps(payload))
+    sys.exit(code)
+
+
+def current_version():
+    try:
+        with open(VERSION_FILE, "r", encoding="utf-8") as handle:
+            value = handle.read().strip()
+            return value or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def fetch_json(url):
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "nova-update",
+        "Accept": "application/vnd.github+json",
+    })
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        return json.load(response)
+
+
+def find_asset(release, name):
+    for asset in release.get("assets", []):
+        if asset.get("name") == name:
+            return asset
+    return None
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(url, dest):
+    request = urllib.request.Request(url, headers={"User-Agent": "nova-update"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response, open(dest, "wb") as out:
+        shutil.copyfileobj(response, out, 1024 * 1024)
+
+
+def cmd_check():
+    try:
+        release = fetch_json(API)
+    except Exception as error:  # noqa: BLE001 — report any network/JSON failure uniformly
+        emit({"error": f"release check failed: {error}"}, 6)
+    tag = release.get("tag_name") or "unknown"
+    bundle_name = f"nova-app-{tag}.tar.gz"
+    bundle = find_asset(release, bundle_name)
+    current = current_version()
+    emit({
+        "current": current,
+        "latest": tag,
+        "bundleAvailable": bundle is not None,
+        "updateAvailable": bundle is not None and tag != current,
+    })
+
+
+def cmd_apply():
+    try:
+        release = fetch_json(API)
+    except Exception as error:  # noqa: BLE001
+        emit({"error": f"release check failed: {error}"}, 6)
+    tag = release.get("tag_name")
+    if not tag:
+        emit({"error": "release metadata has no tag_name"}, 6)
+
+    current = current_version()
+    if tag == current:
+        emit({"ok": True, "alreadyUpToDate": True, "version": current})
+
+    bundle_name = f"nova-app-{tag}.tar.gz"
+    checksum_name = f"{bundle_name}.sha256"
+    bundle = find_asset(release, bundle_name)
+    checksum = find_asset(release, checksum_name)
+    if bundle is None or checksum is None:
+        emit({"error": f"release {tag} does not ship {bundle_name} (+ .sha256). Reinstall from the latest ISO instead."}, 2)
+
+    work = tempfile.mkdtemp(prefix="nova-update-")
+    try:
+        archive = os.path.join(work, bundle_name)
+        checksum_file = os.path.join(work, checksum_name)
+        try:
+            download(bundle["browser_download_url"], archive)
+            download(checksum["browser_download_url"], checksum_file)
+        except Exception as error:  # noqa: BLE001
+            emit({"error": f"download failed: {error}"}, 7)
+
+        with open(checksum_file, "r", encoding="utf-8") as handle:
+            expected = handle.read().split()[0].strip().lower()
+        actual = sha256_file(archive)
+        if actual != expected:
+            emit({"error": "checksum mismatch — aborting before any change is applied"}, 4)
+
+        staging = os.path.join(work, "staging")
+        os.makedirs(staging)
+        try:
+            with tarfile.open(archive, "r:gz") as tar:
+                for member in tar.getmembers():
+                    name = member.name
+                    if os.path.isabs(name) or ".." in name.split("/"):
+                        emit({"error": f"refusing unsafe archive member: {name}"}, 8)
+                    if member.issym() or member.islnk():
+                        emit({"error": f"refusing symlink in archive member: {name}"}, 8)
+                tar.extractall(staging)
+        except tarfile.TarError as error:
+            emit({"error": f"could not extract {bundle_name}: {error}"}, 8)
+        if not os.path.isfile(os.path.join(staging, "index.html")):
+            emit({"error": "bundle is missing index.html — refusing to install"}, 8)
+
+        previous = f"{OPT_DIR}.previous"
+        try:
+            if os.path.isdir(previous):
+                shutil.rmtree(previous)
+            if os.path.isdir(OPT_DIR):
+                os.rename(OPT_DIR, previous)
+            os.rename(staging, OPT_DIR)
+        except OSError as error:
+            # Best-effort rollback so the desktop is not left without a bundle.
+            try:
+                if not os.path.isdir(OPT_DIR) and os.path.isdir(previous):
+                    os.rename(previous, OPT_DIR)
+            except OSError:
+                pass
+            emit({"error": f"swap failed (rolled back if possible): {error}"}, 5)
+
+        with open(VERSION_FILE, "w", encoding="utf-8") as handle:
+            handle.write(tag + "\n")
+        for root, dirs, files in os.walk(OPT_DIR):
+            os.chmod(root, 0o755)
+            for name in files:
+                os.chmod(os.path.join(root, name), 0o644)
+        subprocess.run(["systemctl", "reload", "nginx"], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        emit({"ok": True, "version": tag, "backup": previous})
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--check"]:
+        cmd_check()
+    elif args == ["--apply"]:
+        cmd_apply()
+    else:
+        emit({"error": "usage: nova-update [--check|--apply]"}, 64)
+
+
+if __name__ == "__main__":
+    main()
