@@ -147,12 +147,15 @@ ln -sf /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
 rm -f /etc/nginx/sites-enabled/default
 systemctl set-default multi-user.target
 systemctl enable nginx.service
+# getty@tty1 is statically enabled in a booted system, but be explicit: pin
+# the autologin drop-in to a known-good state inside the image too.
+systemctl enable getty@tty1.service
 
 # Build-time sanity checks: fail loudly instead of shipping an image that
 # cannot reach the desktop (the workflow posts the log on failure).
 id nova
 grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf
-test -L /lib/systemd/system/getty.target.wants/getty@tty1.service
+test -L /etc/systemd/system/getty.target.wants/getty@tty1.service
 test -x /usr/bin/xinit
 test -x /usr/bin/openbox-session
 chromium --version
