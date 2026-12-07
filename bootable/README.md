@@ -19,6 +19,7 @@ partitioned, or modified.
 | --- | --- |
 | Boot | GRUB (BIOS **and** UEFI via `grub-mkrescue`), `live-boot` + `live-config` |
 | Base | Debian minimal (`debootstrap --variant=minbase`, `bookworm`) |
+| Kernel | NOVA-branded build of the Debian `linux-source-6.1` tree (`uname -r` ends in `-nova-os`); `NOVA_CUSTOM_KERNEL=0` keeps the stock `linux-image-amd64` |
 | Init | systemd, default target `multi-user.target` |
 | Display | X.Org + Openbox; `getty@tty1` autologin of unprivileged user `nova` (no display manager, no password prompt) |
 | Web engine | Chromium in `--kiosk` mode on `http://127.0.0.1:8080/?kiosk=1` |
@@ -27,7 +28,7 @@ partitioned, or modified.
 | Hardware | NetworkManager (wired/Wi-Fi), PipeWire + WirePlumber audio |
 | Installer | `nova-install` (whiptail TUI), GRUB entry "NOVA OS — Install to disk" |
 
-Boot flow: `GRUB → vmlinuz + initrd (live-boot) → filesystem.squashfs → systemd →
+Boot flow: `GRUB → vmlinuz + initrd (live-boot, NOVA-branded kernel) → filesystem.squashfs → systemd →
 nginx → getty@tty1 autologin (nova) → .profile → xinit → Openbox → Chromium kiosk → NOVA desktop`.
 
 If Chromium ever exits, the Openbox autostart relaunches it after two seconds; if X itself exits, `getty@tty1` logs in again and `.profile` restarts it. The image contains no password prompt anywhere.
@@ -107,6 +108,28 @@ drive, and boot. Set **Graphics Controller = VMSVGA** with 128 MB of video memor
 switch to **safe graphics** if the screen stays black. 1024×768 or larger is fine; a
 1280×720+ virtual screen shows the full desktop.
 
+
+
+## Custom NOVA kernel (since v1.0.10)
+
+The image boots a **NOVA-branded kernel** built in CI from Debian's
+`linux-source-6.1` — the exact same source and the exact same driver config the
+stock `linux-image-6.1.0-*-amd64` package is built from, with one deliberate
+change: `CONFIG_LOCALVERSION="-nova-os"` (and `LOCALVERSION_AUTO` off). Only
+the version string changes, so hardware compatibility is identical to the
+stock Debian kernel. `uname -r` reports `6.1.0-x-nova-os`.
+
+- Build happens inside the image chroot (`bootable/kernel/build-nova-kernel.sh`):
+  extract source → copy the stock `/boot/config-*-amd64` → `scripts/config` →
+  `make bindeb-pkg` → install the NOVA `.deb` → purge the stock kernel and all
+  build-only packages (initramfs-tools, kmod, rsync are explicitly kept).
+- **Secure Boot must stay disabled** — the NOVA kernel is not signed (same as
+  the rest of the appliance's unsigned boot chain).
+- The build roughly doubles ISO build time (~30–60 min on GitHub-hosted runners).
+- Fallback: build with `NOVA_CUSTOM_KERNEL=0 bootable/build-iso.sh` to get the
+  stock Debian kernel instead (useful if the custom build breaks).
+- Rolling back: the NOVA kernel replaces `/boot/vmlinuz-*-amd64`; if you need
+  the stock image, rebuild from the previous tag or set the env var above.
 
 ## Install NOVA OS to a disk
 

@@ -99,6 +99,7 @@ overlay_copy() {
 }
 overlay_copy
 chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
+install -m 755 bootable/kernel/build-nova-kernel.sh "${ROOTFS}/usr/local/sbin/nova-kernel-build"
 
 # Bake the version marker the OS updater reads. Tagged builds describe exactly
 # (nova-os-vX.Y.Z); CI checks out the tag so git describe is accurate. Tarball
@@ -136,6 +137,16 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	network-manager pipewire wireplumber pipewire-audio-client-libraries \
 	sudo xterm rsync parted dosfstools whiptail python3 \
 	grub-efi-amd64-bin grub-pc-bin efibootmgr
+
+# Build a NOVA-branded kernel (default on; NOVA_CUSTOM_KERNEL=0 keeps the stock
+# Debian kernel). The script purges the stock kernel and all build-only deps.
+if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
+	apt-get $APT_OPTS update
+	apt-get $APT_OPTS install -y --no-install-recommends \
+		linux-source-6.1 build-essential bc bison flex \
+		libdw-dev libelf-dev libncurses-dev libssl-dev dwarves pkg-config file
+	/usr/local/sbin/nova-kernel-build
+fi
 
 # Unprivileged kiosk user. No password, no sudo.
 if ! id nova >/dev/null 2>&1; then
@@ -190,6 +201,11 @@ chmod 440 /etc/sudoers.d/nova-install
 chmod 440 /etc/sudoers.d/nova-update
 test -s /etc/nova-os-version
 chromium --version
+if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
+	compgen -G "/boot/vmlinuz-*-nova-os*" >/dev/null || { echo 'ERROR: NOVA kernel missing' >&2; exit 1; }
+	compgen -G "/boot/vmlinuz-*-amd64" >/dev/null && { echo 'ERROR: stock kernel still present' >&2; exit 1; } || true
+	compgen -G "/boot/initrd.img-*-nova-os*" >/dev/null || { echo 'ERROR: NOVA initrd missing' >&2; exit 1; }
+fi
 
 # Live systems must not require fsck or passwords on first boot.
 # Ensure the live-boot hooks made it into the initramfs.
@@ -205,8 +221,9 @@ mkdir -p "${ROOTFS}/opt/nova"
 cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
 
 echo "STAGE: chroot package install"
-chroot "${ROOTFS}" /usr/local/sbin/nova-chroot-setup.sh
+chroot "${ROOTFS}" env NOVA_CUSTOM_KERNEL="${NOVA_CUSTOM_KERNEL:-1}" /usr/local/sbin/nova-chroot-setup.sh
 rm -f "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
+rm -f "${ROOTFS}/usr/local/sbin/nova-kernel-build"
 rm -f "${ROOTFS}/etc/resolv.conf"
 
 cleanup
