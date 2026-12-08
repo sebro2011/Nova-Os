@@ -60,6 +60,8 @@ export interface NovaPreferences {
   highContrast: boolean;
   compactMode: boolean;
   clock24h: boolean;
+  /** Auto-lock the desktop after this many minutes idle; 0 disables idle auto-lock. Super+L always works. */
+  lockScreenTimeoutMinutes: 0 | 5 | 10 | 30 | 60;
   dockPinned: AppId[];
   recentApps: AppId[];
   recentOfficeFiles: string[];

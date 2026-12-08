@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Clock3, CloudOff, Expand, FileText, Folder, Globe2, Image, LayoutGrid, NotebookPen, PanelBottom, PanelTop, SquareTerminal, Tags, X } from 'lucide-react';
+import { Clock3, CloudOff, Expand, FileText, Folder, Globe2, Image, LayoutGrid, Lock, NotebookPen, PanelBottom, PanelTop, SquareTerminal, Tags, X } from 'lucide-react';
 import { appRegistry } from '../apps/registry';
 import { LaunchProvider } from '../context/LaunchContext';
 import { WindowManagerProvider } from '../context/WindowManagerContext';
@@ -29,6 +29,8 @@ import { SearchPalette } from './SearchPalette';
 import { StartMenu } from './StartMenu';
 import { Taskbar } from './Taskbar';
 import { ToastViewport } from './ToastViewport';
+import { ScreenLock } from './ScreenLock';
+import { shouldAutoLock, LOCK_SCREEN_EVENT } from '../lib/lockScreen';
 import { WindowFrame } from './WindowFrame';
 import '../styles/desktop-reveal.css';
 
@@ -78,8 +80,45 @@ export function DesktopShell() {
   const initialization = useSystemInitialization({
     wallpaperId: preferences.wallpaper === 'custom' ? preferences.customWallpaperId : null,
   });
+
+  useEffect(() => {
+    const onActivity = () => { lastActivityRef.current = Date.now(); };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'] as const;
+    for (const event of events) document.addEventListener(event, onActivity, { capture: true, passive: true });
+    return () => { for (const event of events) document.removeEventListener(event, onActivity, { capture: true } as EventListenerOptions); };
+  }, []);
+
+  useEffect(() => {
+    const onRequest = () => setLocked(true);
+    window.addEventListener(LOCK_SCREEN_EVENT, onRequest);
+    return () => window.removeEventListener(LOCK_SCREEN_EVENT, onRequest);
+  }, []);
+
+  useEffect(() => {
+    const onLockShortcut = (event: KeyboardEvent) => {
+      const isMetaL = event.key.toLowerCase() === 'l' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      const isCtrlAltL = event.key.toLowerCase() === 'l' && event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey;
+      if (!isMetaL && !isCtrlAltL) return;
+      event.preventDefault();
+      setLocked(true);
+    };
+    window.addEventListener('keydown', onLockShortcut);
+    return () => window.removeEventListener('keydown', onLockShortcut);
+  }, []);
+
+  useEffect(() => {
+    const timeoutMinutes = preferences.lockScreenTimeoutMinutes ?? 0;
+    if (timeoutMinutes <= 0) return undefined;
+    const interval = window.setInterval(() => {
+      setLocked((current) => (current ? current : shouldAutoLock(lastActivityRef.current, timeoutMinutes)));
+    }, 5_000);
+    return () => window.clearInterval(interval);
+  }, [preferences.lockScreenTimeoutMinutes]);
   const [panel, setPanel] = useState<PanelName>(null);
   const [contextMenu, setContextMenu] = useState<{ kind: 'desktop' | 'taskbar'; x: number; y: number } | null>(null);
+  // Screen lock: kiosk privacy shield (Super+L / Ctrl+Alt+L, optional idle auto-lock).
+  const [locked, setLocked] = useState(false);
+  const lastActivityRef = useRef(Date.now());
   const [storageWarning, setStorageWarning] = useState('');
   const [customWallpaperUrl, setCustomWallpaperUrl] = useState('');
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -238,6 +277,7 @@ export function DesktopShell() {
   };
 
   const desktopMenuItems: ContextMenuItem[] = [
+    { id: 'lock', label: 'Lock screen', icon: Lock, onSelect: () => setLocked(true) },
     { id: 'next-wallpaper', label: 'Next wallpaper', icon: Image, onSelect: () => {
       const wallpapers = ['aurora', 'orbit', 'starlight'] as const;
       const index = wallpapers.indexOf(preferences.wallpaper as typeof wallpapers[number]);
@@ -395,6 +435,7 @@ export function DesktopShell() {
         {panel === 'notifications' && <NotificationCenter onClose={() => setPanel(null)} />}
         {panel === 'tray' && <QuickSettings onClose={() => setPanel(null)} onOpenSettings={() => { setPanel(null); openApp('settings'); }} />}
         {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} label={contextMenu.kind === 'desktop' ? 'Desktop actions' : 'Taskbar actions'} items={contextMenu.kind === 'desktop' ? desktopMenuItems : taskbarMenuItems} onClose={closeContextMenu} />}
+        {locked && <ScreenLock onUnlock={() => { lastActivityRef.current = Date.now(); setLocked(false); }} />}
         <ToastViewport />
         <PwaManager />
         </main>}

@@ -1,0 +1,90 @@
+#!/bin/bash
+# NOVA update watchdog — runs once per boot (systemd oneshot).
+# Confirms the kiosk is healthy after a pending self-update; if the system is
+# unhealthy on TWO consecutive boots while an update is pending, the previous
+# bundle (/opt/nova.previous) is restored automatically.
+#
+# Health = HTTP 200 from the local nginx serving index.html AND the body looks
+# like the NOVA shell (<!doctype html). A bundle that merely serves static
+# files cannot hide here — but a white-screen-of-death JS runtime failure is
+# indistinguishable from "healthy static serving"; the marker + two-boot rule
+# exists for CSS/HTML/asset-graph breakage. True rendering verification needs
+# the manual VM checklist (docs/release-checklist.md).
+#
+# Environment overrides (tests only): NOVA_OPT_DIR, NOVA_PREVIOUS_DIR,
+# NOVA_WATCHDOG_DIR, NOVA_VERSION_FILE, NOVA_HEALTH_URL, NOVA_WATCHDOG_TIMEOUT
+set -u
+
+OPT_DIR="${NOVA_OPT_DIR:-/opt/nova}"
+PREV_DIR="${NOVA_PREVIOUS_DIR:-/opt/nova.previous}"
+BAD_DIR="${NOVA_BAD_DIR:-/opt/nova.bad}"
+STATE_DIR="${NOVA_WATCHDOG_DIR:-/var/lib/nova-update-watchdog}"
+MARKER="${STATE_DIR}/pending-update"
+FAILCOUNT="${STATE_DIR}/consecutive-failures"
+VERSION_FILE="${NOVA_VERSION_FILE:-/etc/nova-os-version}"
+HEALTH_URL="${NOVA_HEALTH_URL:-http://127.0.0.1:8080/index.html}"
+TIMEOUT="${NOVA_WATCHDOG_TIMEOUT:-90}"
+
+log() { echo "nova-update-watchdog[$$]: $*"; }
+
+mkdir -p "${STATE_DIR}" 2>/dev/null || true
+
+deadline=$((SECONDS + TIMEOUT))
+healthy=0
+while (( SECONDS < deadline )); do
+  body="$(curl -fsS --max-time 3 "${HEALTH_URL}" 2>/dev/null)"
+  if [[ $? -eq 0 ]] && [[ "${body,,}" == *"<!doctype html"* ]]; then
+    healthy=1
+    break
+  fi
+  sleep 5
+done
+
+if (( healthy == 1 )); then
+  log "kiosk is healthy"
+  rm -f "${MARKER}" "${FAILCOUNT}" 2>/dev/null || true
+  exit 0
+fi
+
+fails=0
+[[ -f "${FAILCOUNT}" ]] && fails="$(cat "${FAILCOUNT}" 2>/dev/null || echo 0)"
+[[ "${fails}" =~ ^[0-9]+$ ]] || fails=0
+fails=$((fails + 1))
+echo "${fails}" > "${FAILCOUNT}" 2>/dev/null || true
+log "kiosk NOT healthy (consecutive failure #${fails})"
+
+if [[ ! -f "${MARKER}" ]]; then
+  log "no pending update — not touching /opt/nova"
+  exit 0
+fi
+if (( fails < 2 )); then
+  log "pending update not confirmed yet — one more unhealthy boot triggers rollback"
+  exit 0
+fi
+if [[ ! -d "${PREV_DIR}" ]]; then
+  log "pending update unhealthy but ${PREV_DIR} does not exist — manual recovery required"
+  exit 1
+fi
+
+PREVIOUS_VERSION="$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("previous", ""))
+except Exception: print("")' "${MARKER}" 2>/dev/null)"
+
+rm -rf "${BAD_DIR}" 2>/dev/null || true
+if ! mv "${OPT_DIR}" "${BAD_DIR}"; then
+  log "could not move ${OPT_DIR} aside — manual recovery required"
+  exit 1
+fi
+if ! mv "${PREV_DIR}" "${OPT_DIR}"; then
+  log "could not restore ${PREV_DIR} — moving aside what we have, manual recovery REQUIRED"
+  mv "${BAD_DIR}" "${OPT_DIR}" 2>/dev/null || true
+  exit 1
+fi
+if [[ -n "${PREVIOUS_VERSION}" ]] && [[ -w "${VERSION_FILE%/*}" || -w "${VERSION_FILE}" ]]; then
+  printf '%s\n' "${PREVIOUS_VERSION}" > "${VERSION_FILE}" 2>/dev/null || log "could not rewrite ${VERSION_FILE}"
+fi
+systemctl reload nginx 2>/dev/null || log "nginx reload failed (exit $?) — restarting via systemctl next boot"
+rm -f "${MARKER}" 2>/dev/null || true
+echo 0 > "${FAILCOUNT}" 2>/dev/null || true
+log "ROLLBACK COMPLETE — previous bundle restored; broken bundle kept at ${BAD_DIR}"
+exit 0

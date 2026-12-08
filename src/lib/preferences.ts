@@ -40,6 +40,7 @@ export const defaultPreferences: NovaPreferences = {
   highContrast: false,
   compactMode: false,
   clock24h: false,
+  lockScreenTimeoutMinutes: 10,
   dockPinned: ['files', 'browser', 'notes', 'terminal', 'settings'],
   recentApps: [],
   recentOfficeFiles: [],
@@ -107,6 +108,10 @@ export function sanitizePreferences(value: unknown): NovaPreferences {
     highContrast: typeof value.highContrast === 'boolean' ? value.highContrast : defaultPreferences.highContrast,
     compactMode: typeof value.compactMode === 'boolean' ? value.compactMode : defaultPreferences.compactMode,
     clock24h: typeof value.clock24h === 'boolean' ? value.clock24h : defaultPreferences.clock24h,
+    lockScreenTimeoutMinutes: value.lockScreenTimeoutMinutes === 0 || value.lockScreenTimeoutMinutes === 5
+      || value.lockScreenTimeoutMinutes === 10 || value.lockScreenTimeoutMinutes === 30 || value.lockScreenTimeoutMinutes === 60
+      ? value.lockScreenTimeoutMinutes
+      : defaultPreferences.lockScreenTimeoutMinutes,
     dockPinned: [...new Set(dockPinned)],
     recentApps: [...new Set(recentApps)],
     recentOfficeFiles: [...new Set(recentOfficeFiles)],

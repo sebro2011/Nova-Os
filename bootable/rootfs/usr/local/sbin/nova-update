@@ -52,6 +52,7 @@ OPT_DIR = os.environ.get("NOVA_OPT_DIR", "/opt/nova")
 VERSION_FILE = os.environ.get("NOVA_VERSION_FILE", "/etc/nova-os-version")
 PUBLIC_KEY = os.environ.get("NOVA_UPDATE_PUBKEY", "/etc/nova-update.pub")
 AUDIT_LOG = os.environ.get("NOVA_UPDATE_AUDIT_LOG", "/var/log/nova-update.log")
+PENDING_MARKER = os.environ.get("NOVA_PENDING_MARKER", "/var/lib/nova-update-watchdog/pending-update")
 TIMEOUT = 30
 
 
@@ -108,6 +109,20 @@ def download(url, dest):
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 
+def public_key_fingerprint() -> "str | None":
+    """SHA-256 of the DER-encoded pinned public key (shown in Settings → Updates)."""
+    try:
+        proc = subprocess.run(
+            ["openssl", "pkey", "-pubin", "-in", PUBLIC_KEY, "-outform", "DER"],
+            capture_output=True, timeout=15,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return None
+        return hashlib.sha256(proc.stdout).hexdigest()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def verify_signature(archive: str, signature: str) -> None:
     """Verify the detached openssl signature against the pinned image key.
 
@@ -127,6 +142,7 @@ def verify_signature(archive: str, signature: str) -> None:
         emit({"error": "signature verification timed out — refusing to update"}, 9)
     if proc.returncode != 0 or "Verified OK" not in proc.stdout:
         detail = (proc.stderr or proc.stdout or "unknown").strip().splitlines()
+        audit(f"signature verification FAILED for {os.path.basename(archive)} — update refused")
         emit({"error": "signature verification FAILED — update aborted before any change (" + (detail[-1] if detail else "openssl refused") + ")"}, 4)
 
 
@@ -145,6 +161,7 @@ def cmd_check():
         "latest": tag,
         "bundleAvailable": bundle is not None,
         "signatureAvailable": signature is not None,
+        "signatureFingerprint": public_key_fingerprint(),
         "updateAvailable": bundle is not None and signature is not None and tag != current,
     })
 
@@ -234,6 +251,13 @@ def cmd_apply():
 
         with open(VERSION_FILE, "w", encoding="utf-8") as handle:
             handle.write(tag + "\n")
+        try:
+            marker_dir = os.path.dirname(PENDING_MARKER)
+            os.makedirs(marker_dir, exist_ok=True)
+            with open(PENDING_MARKER, "w", encoding="utf-8") as marker:
+                marker.write(json.dumps({"previous": current, "applied": tag}) + "\n")
+        except OSError:
+            audit("could not write pending-update marker — watchdog rollback disabled for this update")
         audit(f"applied {tag} (previous bundle kept at {previous})")
         for root, dirs, files in os.walk(OPT_DIR):
             os.chmod(root, 0o755)

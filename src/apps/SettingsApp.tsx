@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Check, CloudDownload, Database, Download, Gauge, HardDrive, Info, Monitor, Moon,
-  Palette, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, Upload, X,
+  Palette, Play, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, Upload, X, KeyRound,
 } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
 import { useLauncher } from '../context/LaunchContext';
@@ -17,6 +17,7 @@ import { WallpaperPicker } from '../components/WallpaperPicker';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { createRasterIconDataUrl } from '../lib/image';
 import UpdatesPanel from './UpdatesPanel';
+import { clearPin, isPinSet, setPin } from '../lib/lockScreen';
 import './SettingsApp.css';
 
 type Tab = 'appearance' | 'system' | 'data' | 'about' | 'updates';
@@ -44,6 +45,9 @@ export default function SettingsApp() {
   const [pendingImport, setPendingImport] = useState<NovaBackup | null>(null);
   const [importComplete, setImportComplete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinSet, setPinSet] = useState(() => isPinSet());
+  const [pinBusy, setPinBusy] = useState(false);
   const [storageInfo, setStorageInfo] = useState<{ usage: number; quota: number; persisted: boolean } | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const cursorInputRef = useRef<HTMLInputElement>(null);
@@ -53,6 +57,32 @@ export default function SettingsApp() {
   const { notify } = useNotifications();
   const { consumeLaunchIntent } = useLauncher();
   const importDialogRef = useModalFocus<HTMLElement>(Boolean(pendingImport), () => setPendingImport(null));
+
+  const savePin = useCallback(async () => {
+    const pin = pinInput.trim();
+    if (!/^[0-9]{4,6}$/.test(pin)) {
+      notify({ title: 'Invalid PIN', message: 'The screen lock PIN must be 4–6 digits.', tone: 'warning' });
+      return;
+    }
+    setPinBusy(true);
+    try {
+      await setPin(pin);
+      setPinSet(true);
+      setPinInput('');
+      notify({ title: 'Screen lock PIN saved', message: 'Unlocking the screen will now ask for this PIN.', tone: 'success' });
+    } catch (caught) {
+      notify({ title: 'Could not save the PIN', message: errorMessage(caught), tone: 'error' });
+    } finally {
+      setPinBusy(false);
+    }
+  }, [notify, pinInput]);
+
+  const removePin = useCallback(() => {
+    clearPin();
+    setPinSet(false);
+    setPinInput('');
+    notify({ title: 'Screen lock PIN removed', message: 'The screen now unlocks with a single tap.', tone: 'success' });
+  }, [notify]);
 
   useEffect(() => {
     const intent = consumeLaunchIntent('settings');
@@ -228,6 +258,20 @@ export default function SettingsApp() {
                     <p className="settings-row-description">Replay the boot visuals in a dismissible dialog. Open apps and local data are untouched.</p>
                   </div>
                   <div className="settings-row-control"><button className="nova-button nova-button-secondary h-8 min-h-8 shrink-0 px-2.5 text-[10px]" onClick={requestBootPreview}><Play size={13} /> Preview boot animation</button></div>
+                </div>
+              </SettingsCard>
+              <SettingsCard title="Screen lock">
+                <SelectRow title="Auto-lock when idle" description="Hide the desktop behind an opaque overlay after this many minutes without input — useful on shared or household screens. Super+L (or Ctrl+Alt+L) locks immediately." value={String(preferences.lockScreenTimeoutMinutes)} options={[{ value: '0', label: 'Off' }, { value: '5', label: 'After 5 minutes' }, { value: '10', label: 'After 10 minutes' }, { value: '30', label: 'After 30 minutes' }, { value: '60', label: 'After 1 hour' }]} onChange={(value) => updatePreferences({ lockScreenTimeoutMinutes: Number(value) as typeof preferences.lockScreenTimeoutMinutes })} />
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <h4 className="settings-row-title"><KeyRound size={12} className="mr-1 inline-block align-[-1px]" aria-hidden="true" />{pinSet ? 'Change or remove PIN' : 'Set optional PIN'}</h4>
+                    <p className="settings-row-description">{pinSet ? 'A 4–6 digit PIN is required to dismiss the lock screen.' : 'Without a PIN, the lock screen resumes with a single tap.'} Privacy shield only — NOVA has no accounts, so this is not an authentication boundary.</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <input className="nova-input h-8 w-28 px-2 text-center font-mono tracking-[0.35em]" type="password" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="4–6 digits" aria-label="Screen lock PIN" value={pinInput} onChange={(event) => setPinInput(event.target.value.replace(/[^0-9]/g, '').slice(0, 6))} onKeyDown={(event) => { if (event.key === 'Enter') void savePin(); }} />
+                    <button className="nova-button h-8 min-h-8 px-2.5 text-[10px]" onClick={() => void savePin()} disabled={pinBusy || pinInput.trim().length < 4}>{pinSet ? 'Update' : 'Set PIN'}</button>
+                    {pinSet && <button className="nova-button nova-button-secondary h-8 min-h-8 px-2.5 text-[10px]" onClick={removePin} disabled={pinBusy}>Remove</button>}
+                  </div>
                 </div>
               </SettingsCard>
               <SettingsCard title="Accessibility & performance">

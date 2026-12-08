@@ -92,6 +92,15 @@ The kiosk serves the NOVA shell from `/opt/nova` on `127.0.0.1:8080`. A compromi
 7. **`npm audit` / 265-test baseline must be re-run** after any edit; see final report for fresh results.
 8. README `Verification` numbers were stale (226 → actual 265+) — a pointer to this document was added instead of rewriting history; candidates for Phase 2 cleanup.
 
+## Phase 1.5 additions (2026-12-08, follow-up to QA review)
+
+Scope: the three "Critical" roadmap items approved by the maintainer (VM/signing evidence stays manual):
+1. **UpdatesPanel signature visibility** — `nova-update --check` now emits `signatureFingerprint` (SHA-256 of DER bytes of the image-pinned public key); Settings → Updates shows the fingerprint, shows an amber warning for bundle-without-signature releases (instead of a misleading "up to date"), and `updates.ts` parses `signatureAvailable`/`signatureFingerprint` (defensively nullable, older images unaffected).
+2. **Screen lock (kiosk privacy shield, NOT an auth boundary)** — `Super+L` / `Ctrl+Alt+L` instant lock; optional idle auto-lock (Settings → System, Off/5/10/30/60 min, default 10); optional 4–6 digit PIN (SHA-256 via WebCrypto, stored in localStorage `nova.lock.pin.v1`); Quick Settings Lock button + desktop right-click "Lock screen"; PIN keypad UI (`ScreenLock.tsx`). All input is swallowed while locked; `/opt/nova` React app remains mounted underneath.
+3. **Update watchdog (automatic rollback of broken updates)** — new `/usr/local/sbin/nova-update-watchdog` (systemd oneshot, runs every boot, `nova-update-watchdog.service`): waits up to 90 s for HTTP 200 + `<!doctype html` from 127.0.0.1:8080, confirms pending updates on healthy boot, increments a persistent consecutive-failure counter otherwise, and on the **second** unhealthy boot with a pending marker restores `/opt/nova.previous` → `/opt/nova`, rewinds `/etc/nova-os-version` from the marker payload, reloads nginx, logs the rollback (`/var/log/nova-update.log`), keeps the broken bundle at `/opt/nova.bad`. `nova-update --apply` now writes the pending marker (JSON `{"previous","applied"}` to `/var/lib/nova-update-watchdog/pending-update`) after a successful swap. Verified by `tools/test-nova-watchdog.sh` — **6/6 PASS** (healthy confirm, first-unhealthy no-op, second-unhealthy rollback, no-marker no-op, missing-previous fails loudly). Honest limit: health check is static-serving, not rendering (a JS runtime white screen is undetectable this way; two-boot rule + manual VM checklist cover it).
+4. **Wi-Fi verification matrix** (`docs/wifi-hardware-matrix.md`) — all rows UNTESTED; procedure + PCI-ID triage documented.
+5. UI copy in UpdatesPanel/HelpApp now states signature verification; release checklist gained "C.1 First signed release" end-to-end steps.
+
 ## Phase 2 recommendations (not started — awaiting approval)
 
 - Execute & stabilize the CI boot-smoke job; promote it to required status on PRs touching `bootable/`.

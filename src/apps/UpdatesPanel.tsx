@@ -86,6 +86,7 @@ export default function UpdatesPanel() {
 
   const updateAvailable = checkResult?.updateAvailable === true;
   const bundleMissing = checkResult !== null && !checkResult.bundleAvailable;
+  const unsignedRelease = checkResult !== null && checkResult.bundleAvailable === true && checkResult.signatureAvailable === false;
   const latest = checkResult?.latest;
 
   return (
@@ -107,12 +108,14 @@ export default function UpdatesPanel() {
             <div className="flex items-center gap-2"><ShieldCheck size={16} className="text-emerald-300/60" /><h3 className="text-xs font-semibold text-ink/75">System updater</h3><span className="ml-auto rounded-md bg-emerald-300/10 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wider text-emerald-200/70">NOVA OS</span></div>
             <p className="mt-2 text-[11px] leading-5 text-muted">Current image version: <span className="font-mono text-ink/70">{currentVersion ?? '…'}</span></p>
             <p className="mt-1 text-[10px] leading-5 text-muted">Updates download over HTTPS from this repository's GitHub Releases, are signature-verified (openssl, key baked into the image) and SHA-256 checked before anything changes, and keep one rollback copy at <code className="rounded bg-ink/[0.06] px-1 py-0.5 font-mono text-[9px]">/opt/nova.previous</code>. The kernel and Debian packages are not touched — update those with <code className="rounded bg-ink/[0.06] px-1 py-0.5 font-mono text-[9px]">apt</code> as a root user if needed.</p>
+            {checkResult?.signatureFingerprint && <p className="mt-2 text-[9px] leading-4 text-muted">Update verification key (baked into this image), SHA-256 of its DER encoding:<br /><code className="mt-1 block break-all rounded bg-ink/[0.06] px-1.5 py-1 font-mono text-[9px] text-ink/70">{checkResult.signatureFingerprint}</code>Compare it with the value published in the release notes before trusting a new image.</p>}
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <button className="nova-button nova-button-secondary h-8 min-h-8 text-[10px]" onClick={() => void checkForUpdates()} disabled={busy !== null}><RefreshCw size={13} className={busy === 'check' ? 'animate-spin' : ''} />{busy === 'check' ? 'Checking…' : 'Check for updates'}</button>
               {updateAvailable && !confirmingApply && <button className="nova-button h-8 min-h-8 text-[10px]" onClick={() => setConfirmingApply(true)} disabled={busy !== null}><CloudDownload size={13} /> Install {latest}</button>}
             </div>
             {checkError && <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-300/20 bg-rose-300/[0.05] p-3 text-[10px] leading-5 text-rose-100/80"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{checkError}</div>}
-            {checkResult && !updateAvailable && !bundleMissing && !appliedVersion && <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] p-3 text-[10px] leading-5 text-emerald-100/75"><Check size={13} className="shrink-0" />NOVA OS is up to date ({checkResult.current}).</div>}
+            {unsignedRelease && <div className="mt-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-3 text-[10px] leading-5 text-amber-100/75">Release <span className="font-mono">{latest}</span> ships an app bundle but no signature — this image refuses to install it. Reinstall from the latest signed ISO release when one is published.</div>}
+            {checkResult && !updateAvailable && !bundleMissing && !unsignedRelease && !appliedVersion && <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] p-3 text-[10px] leading-5 text-emerald-100/75"><Check size={13} className="shrink-0" />NOVA OS is up to date ({checkResult.current}).</div>}
             {bundleMissing && <div className="mt-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-3 text-[10px] leading-5 text-amber-100/75">Release <span className="font-mono">{latest}</span> does not ship an in-place app bundle. Reinstall from the latest ISO to update: <a className="underline underline-offset-2 hover:text-amber-100" href={RELEASES_URL} target="_blank" rel="noreferrer">{RELEASES_URL}</a></div>}
           </section>
 

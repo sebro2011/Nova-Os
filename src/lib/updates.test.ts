@@ -24,6 +24,28 @@ describe('parseUpdateCheck', () => {
     expect(result).toBeNull();
   });
 
+  it('parses the signature metadata when present', () => {
+    const result = parseUpdateCheck('{"current":"nova-os-v1.0.8","latest":"nova-os-v1.0.9","bundleAvailable":true,"signatureAvailable":true,"signatureFingerprint":"ab12","updateAvailable":true}');
+    expect(result).toEqual({ current: 'nova-os-v1.0.8', latest: 'nova-os-v1.0.9', bundleAvailable: true, signatureAvailable: true, signatureFingerprint: 'ab12', updateAvailable: true });
+  });
+
+  it('surfaces an unsigned release as signatureAvailable=false', () => {
+    const result = parseUpdateCheck('{"current":"a","latest":"b","bundleAvailable":true,"signatureAvailable":false,"signatureFingerprint":"ff","updateAvailable":false}');
+    expect(result?.signatureAvailable).toBe(false);
+    expect(result?.updateAvailable).toBe(false);
+  });
+
+  it('tolerates a null fingerprint (key missing or openssl absent)', () => {
+    const result = parseUpdateCheck('{"current":"a","latest":"b","bundleAvailable":true,"signatureFingerprint":null,"updateAvailable":false}');
+    expect(result?.signatureFingerprint).toBeNull();
+  });
+
+  it('tolerates absent signature metadata (older agent images)', () => {
+    const result = parseUpdateCheck('{"current":"a","latest":"b","bundleAvailable":true,"updateAvailable":true}');
+    expect(result?.signatureAvailable).toBeUndefined();
+    expect(result?.signatureFingerprint).toBeUndefined();
+  });
+
   it('returns null for errors and garbage', () => {
     expect(parseUpdateCheck('{"error":"release check failed"}')).toBeNull();
     expect(parseUpdateCheck('not json')).toBeNull();

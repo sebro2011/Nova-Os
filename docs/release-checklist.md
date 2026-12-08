@@ -33,6 +33,17 @@ Run in VirtualBox (enable EFI for the UEFI path) and, if available, on one 2012-
 - [ ] Audio playback starts (PipeWire/WirePlumber) — or mark unverified
 - [ ] Kiosk restart loop: kill Chromium → autostart relaunches it; nginx reload works (`systemctl reload nginx`)
 
+### C.1 First signed release — end-to-end verification (do once, before announcement)
+
+On a VM holding the **previous** signed image:
+
+1. `sudo nova-update --check` on the VM → reports the new tag as latest with `signatureAvailable: true` and prints the image-pinned key fingerprint.
+2. `sudo nova-update --apply` → ok; `cat /etc/nova-os-version` shows the new tag; `/opt/nova.previous` exists.
+3. Compare `openssl sha256` of the baked `/etc/nova-update.pub` against the fingerprint printed in the release notes.
+4. Verify the release `.sig` against the public key: `openssl dgst -sha256 -verify nova-update.pub -signature nova-app-<tag>.tar.gz.sig nova-app-<tag>.tar.gz` → `Verified OK`.
+5. Simulate a broken boot: boot the VM, then (inside it) intentionally break the bundle (e.g. `mv /opt/nova/index.html /opt/nova/index.html.broken` and reboot twice) → the **update watchdog** must restore `/opt/nova.previous` automatically after the second unhealthy boot and log the rollback to `/var/log/nova-update.log`.
+6. Rollback sanity after a healthy apply: `mv /opt/nova /opt/nova.bad && mv /opt/nova.previous /opt/nova && systemctl reload nginx` → NOVA loads again.
+
 ## D. Release notes must state
 
 - ISO SHA-256 and signature verification instructions

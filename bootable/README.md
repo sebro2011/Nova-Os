@@ -211,6 +211,8 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 - `nova-agent.service` runs with systemd sandboxing: `ProtectSystem=full` (read-only `/etc`, `/usr`, `/boot`), `PrivateTmp`, `MemoryMax=512M`, `CPUQuota=100%`, `TasksMax=128`, and kernel/namespace restrictions. `/home` stays writable — the Terminal is a real shell by design.
 - The kiosk nginx vhost sends a tight `Content-Security-Policy`, `Permissions-Policy`, `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy`, `X-Content-Type-Options` and `Referrer-Policy` (see `bootable/rootfs/etc/nginx/snippets/nova-security-headers.conf`). `frame-src http: https:` is required because the in-app Browser embeds pages (including YouTube) in an iframe; `style-src 'unsafe-inline'` is required by inline style attributes; everything else is `'self'`.
 - nginx listens on `127.0.0.1:8080` only; nothing is reachable from the network.
+- A systemd **update watchdog** (`nova-update-watchdog.service`) runs at every boot: if an update is pending and the kiosk fails its HTTP health check on **two consecutive boots**, it automatically restores `/opt/nova.previous`, rewinds the version marker, reloads nginx and logs the rollback to `/var/log/nova-update.log`. Manual equivalent still works: `mv /opt/nova /opt/nova.bad && mv /opt/nova.previous /opt/nova && systemctl reload nginx`.
+- A kiosk **screen lock** (Super+L / Ctrl+Alt+L, optional 5–60 min idle auto-lock, optional 4–6 digit PIN set in Settings → System) hides the desktop behind an opaque overlay. It is a privacy shield, not an authentication boundary — NOVA has no accounts.
 - Chromium runs with default sandboxing (`chromium-sandbox` is installed) as an
   unprivileged user.
 - NOVA inside the image has the same security model as on the web: no `eval`,
@@ -234,6 +236,7 @@ you are doing; treat the stick like any unencrypted personal drive — NOVA back
 | Installed system asks for a disk/partition | Should never happen with default GRUB entries; pick "NOVA OS". "NOVA OS (safe graphics)" adds `nomodeset`. |
 | Update fails with checksum mismatch | Nothing was changed. Check the network, then retry; if it persists, reinstall from the newest ISO. |
 | Update fails with "signature verification FAILED" or "not signed" | Nothing was changed. The release is unsigned/corrupt or your image predates the current signing key — download the newest ISO. |
+| After an update, NOVA stays broken across reboots | The update watchdog restores `/opt/nova.previous` automatically on the second unhealthy boot. Check `/var/log/nova-update.log` and `journalctl -u nova-update-watchdog`. |
 | I want to roll back an update | Boot is unaffected (kernel unchanged). As root: `mv /opt/nova /opt/nova.bad && mv /opt/nova.previous /opt/nova && systemctl restart nginx`. |
 
 ## Honest limitations

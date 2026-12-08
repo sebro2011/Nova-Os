@@ -186,6 +186,7 @@ systemctl enable nginx.service
 # real-bash Terminal, and pinned getty@tty1 autologin.
 systemctl enable NetworkManager.service
 systemctl enable nova-agent.service
+systemctl enable nova-update-watchdog.service
 # getty@tty1 is statically enabled in a booted system, but be explicit: pin
 # the autologin drop-in to a known-good state inside the image too.
 systemctl enable getty@tty1.service
@@ -200,6 +201,9 @@ test -x /usr/bin/openbox-session
 test -x /usr/local/sbin/nova-agent.py
 test -x /usr/local/sbin/nova-install
 test -x /usr/local/sbin/nova-update
+test -x /usr/local/sbin/nova-update-watchdog
+bash -n /usr/local/sbin/nova-update-watchdog
+test -f /etc/systemd/system/nova-update-watchdog.service
 test -x /usr/local/sbin/nova-power
 test -x /usr/local/sbin/nova-wifi
 python3 -m py_compile /usr/local/sbin/nova-agent.py
@@ -229,6 +233,10 @@ test -s /etc/nova-update.pub
 grep -q 'BEGIN PUBLIC KEY' /etc/nova-update.pub
 # Boot smoke test artifacts: the kernel cmdline used by the CI QEMU check.
 test -f /etc/systemd/system/nova-agent.service
+test -f /etc/systemd/system/nova-update-watchdog.service
+# Unit files must at least parse cleanly (warnings tolerated in a minimal chroot).
+systemd-analyze verify /etc/systemd/system/nova-agent.service || echo 'WARNING: systemd-analyze verify nova-agent.service reported issues (non-fatal)'
+systemd-analyze verify /etc/systemd/system/nova-update-watchdog.service || echo 'WARNING: systemd-analyze verify nova-update-watchdog.service reported issues (non-fatal)'
 test -s /etc/nova-os-version
 chromium --version
 if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
