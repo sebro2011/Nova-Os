@@ -1,4 +1,4 @@
 # Quick Settings on the NOVA OS image: power menu + Wi-Fi join. Like the
 # updater, these persist on installed systems by design and nothing else
 # does. Both scripts pin their action and arguments.
-nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-power, /usr/local/sbin/nova-wifi
+nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-power poweroff, /usr/local/sbin/nova-power reboot, /usr/local/sbin/nova-power suspend, /usr/local/sbin/nova-wifi status, /usr/local/sbin/nova-wifi list, /usr/local/sbin/nova-wifi connect *

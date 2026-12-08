@@ -96,6 +96,10 @@ def cmd_connect(ssid, password):
     if not ssid:
         print(json.dumps({"ok": False, "error": "missing SSID"}))
         return 64
+    if ssid.startswith("-"):
+        # Never let the SSID be parsed as an nmcli option.
+        print(json.dumps({"ok": False, "error": "SSID may not start with '-'"}))
+        return 64
     args = ["nmcli", "device", "wifi", "connect", ssid]
     if password:
         args += ["password", password]

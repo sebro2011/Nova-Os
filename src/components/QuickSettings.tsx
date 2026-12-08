@@ -21,6 +21,7 @@ import {
   type WifiStatus,
 } from '../lib/agentSystem';
 import { execOnAgent } from '../lib/novaAgent';
+import { requestScreenLock } from '../lib/lockScreen';
 
 const POWER_LABELS: Record<PowerAction, string> = {
   reboot: 'Restart',
@@ -165,10 +166,11 @@ export function QuickSettings({ onClose, onOpenSettings }: { onClose: () => void
             </div>
             <div className="mt-3">
               {powerConfirm === null ? (
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   <button className="flex items-center justify-center gap-1.5 rounded-lg border border-ink/[0.08] px-2 py-2 text-[10px] text-ink/70 transition-colors hover:border-ink/[0.2] hover:bg-ink/[0.05]" onClick={() => setPowerConfirm('reboot')}><RotateCcw size={12} />Restart</button>
                   <button className="flex items-center justify-center gap-1.5 rounded-lg border border-ink/[0.08] px-2 py-2 text-[10px] text-ink/70 transition-colors hover:border-ink/[0.2] hover:bg-ink/[0.05]" onClick={() => setPowerConfirm('suspend')}><Moon size={12} />Suspend</button>
                   <button className="flex items-center justify-center gap-1.5 rounded-lg border border-rose-300/20 px-2 py-2 text-[10px] text-rose-100/75 transition-colors hover:border-rose-300/40 hover:bg-rose-300/[0.06]" onClick={() => setPowerConfirm('poweroff')}><Power size={12} />Power off</button>
+                  <button className="flex items-center justify-center gap-1.5 rounded-lg border border-[rgba(var(--accent-rgb),0.35)] px-2 py-2 text-[10px] text-ink/75 transition-colors hover:bg-[rgba(var(--accent-rgb),0.12)]" onClick={() => { requestScreenLock(); onClose(); }} aria-label="Lock screen"><Lock size={12} />Lock</button>
                 </div>
               ) : (
                 <div className="rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-2.5">

@@ -1,0 +1,21 @@
+[Unit]
+Description=NOVA update watchdog — confirm kiosk health, roll back broken bundles
+After=nginx.service
+Wants=nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nova-update-watchdog
+TimeoutStartSec=180
+# Runs as root: it moves /opt/nova. NoNewPrivileges + kernel-facing lockdown only;
+# ProtectSystem is deliberately NOT set (the rollback must rename /opt/nova).
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

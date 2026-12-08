@@ -11,6 +11,10 @@ export interface UpdateCheckResult {
   latest: string;
   /** True when the release ships nova-app-<tag>.tar.gz (+ .sha256). */
   bundleAvailable: boolean;
+  /** True when the release also ships the detached openssl signature (.sig). */
+  signatureAvailable?: boolean;
+  /** SHA-256 of the DER bytes of the image-pinned verification public key. */
+  signatureFingerprint?: string | null;
   /** True when a newer release with an app bundle exists. */
   updateAvailable: boolean;
 }
@@ -29,6 +33,8 @@ export function parseUpdateCheck(raw: string): UpdateCheckResult | null {
       current: payload.current,
       latest: payload.latest,
       bundleAvailable: payload.bundleAvailable === true,
+      signatureAvailable: payload.signatureAvailable === undefined ? undefined : payload.signatureAvailable === true,
+      signatureFingerprint: typeof payload.signatureFingerprint === 'string' ? payload.signatureFingerprint : payload.signatureFingerprint === null ? null : undefined,
       updateAvailable: payload.updateAvailable === true,
     };
   } catch {
