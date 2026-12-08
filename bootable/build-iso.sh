@@ -95,7 +95,10 @@ EOF
 
 overlay_copy() {
 	# Copy bootable/rootfs/* over the freshly bootstrapped system.
-	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar -xf -)
+	# Force root:root ownership — sudoers(5) ignores files not owned by root,
+	# and the updater/power helpers must not be world-writable-by-uid coincidence.
+	(cd "${REPO_ROOT}/bootable/rootfs" && tar --numeric-owner --owner=0 --group=0 -cf - .) \
+		| (cd "${ROOTFS}" && tar --numeric-owner -xf -)
 }
 overlay_copy
 chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
@@ -121,12 +124,19 @@ export DEBIAN_FRONTEND=noninteractive
 # stops at an interactive prompt (stdin is not a TTY) and the whole install
 # aborts with exit 100. --force-confdef/--force-confold keep our overlay file.
 APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+# Enable non-free-firmware (required since Debian 12 moved firmware blobs out
+# of main). Only the firmware meta-packages are installed below — no other
+# non-free or contrib software.
+# DEBIAN_SUITE is passed in by the outer build (defaults to bookworm).
+SUITE="${DEBIAN_SUITE:-bookworm}"
+printf "deb https://deb.debian.org/debian %s main non-free-firmware\ndeb https://deb.debian.org/debian %s-updates main non-free-firmware\ndeb https://deb.debian.org/debian-security %s-security main non-free-firmware\n" "$SUITE" "$SUITE" "$SUITE" > /etc/apt/sources.list
 apt-get $APT_OPTS update
 # Minimal kiosk appliance: kernel + live boot, systemd, X on tty1 (getty
 # autologin for the unprivileged `nova` user), Openbox, nginx on loopback,
 # Chromium as the fullscreen shell. No display manager, nothing to log into.
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-image-amd64 live-boot live-config \
+	firmware-iwlwifi firmware-realtek firmware-atheros firmware-linux-free firmware-sof-signed \
 	systemd-sysv dbus \
 	nginx-light \
 	xserver-xorg-core xserver-xorg-input-all xserver-xorg-video-all xinit xauth \
@@ -207,6 +217,18 @@ test -f /etc/sudoers.d/nova-system
 chmod 440 /etc/sudoers.d/nova-install
 chmod 440 /etc/sudoers.d/nova-update
 chmod 440 /etc/sudoers.d/nova-system
+# Validate every sudoers file with the real parser (fails the build on syntax errors).
+visudo -cf /etc/sudoers
+visudo -cf /etc/sudoers.d/nova-install
+visudo -cf /etc/sudoers.d/nova-update
+visudo -cf /etc/sudoers.d/nova-system
+# Validate the hardened nginx config (snippet include must resolve inside rootfs).
+nginx -t
+# The pinned signature-verification key must ship in the image (Phase 1 updater).
+test -s /etc/nova-update.pub
+grep -q 'BEGIN PUBLIC KEY' /etc/nova-update.pub
+# Boot smoke test artifacts: the kernel cmdline used by the CI QEMU check.
+test -f /etc/systemd/system/nova-agent.service
 test -s /etc/nova-os-version
 chromium --version
 if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
@@ -229,7 +251,7 @@ mkdir -p "${ROOTFS}/opt/nova"
 cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
 
 echo "STAGE: chroot package install"
-chroot "${ROOTFS}" env NOVA_CUSTOM_KERNEL="${NOVA_CUSTOM_KERNEL:-1}" /usr/local/sbin/nova-chroot-setup.sh
+chroot "${ROOTFS}" env NOVA_CUSTOM_KERNEL="${NOVA_CUSTOM_KERNEL:-1}" DEBIAN_SUITE="${DEBIAN_SUITE}" /usr/local/sbin/nova-chroot-setup.sh
 rm -f "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
 rm -f "${ROOTFS}/usr/local/sbin/nova-kernel-build"
 rm -f "${ROOTFS}/etc/resolv.conf"
@@ -264,6 +286,11 @@ menuentry "NOVA OS Live (safe graphics)" {
 
 menuentry "NOVA OS Live (persistent session)" {
 	linux /live/vmlinuz boot=live quiet splash persistence
+	initrd /live/initrd.img
+}
+
+menuentry "NOVA OS Live (serial console)" {
+	linux /live/vmlinuz boot=live console=ttyS0 systemd.log_target=console systemd.log_level=info
 	initrd /live/initrd.img
 }
 

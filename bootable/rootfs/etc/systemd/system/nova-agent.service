@@ -11,5 +11,23 @@ Restart=always
 RestartSec=2
 NoNewPrivileges=true
 
+# Sandboxing (systemd >= 248 in bookworm):
+#  - /etc, /usr, /boot mounted read-only (agent only proxies commands as `nova`)
+#  - private /tmp so agent temp files never collide with the kiosk session
+#  - cgroup limits so a runaway child cannot starve the desktop shell
+# /home stays writable: the Terminal app is expected to be a real shell.
+ProtectSystem=full
+PrivateTmp=true
+MemoryMax=512M
+CPUQuota=100%
+TasksMax=128
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictNamespaces=true
+
 [Install]
 WantedBy=multi-user.target

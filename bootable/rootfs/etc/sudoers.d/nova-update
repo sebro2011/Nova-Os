@@ -3,4 +3,4 @@
 # entry persists on an installed NOVA OS so the machine can update itself.
 # nova-update is pinned root-owned, verifies every download (sha256) before
 # touching /opt/nova, and is the only NOPASSWD privilege on the system.
-nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-update
+nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-update --check, /usr/local/sbin/nova-update --apply

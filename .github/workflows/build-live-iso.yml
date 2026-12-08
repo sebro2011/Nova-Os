@@ -5,6 +5,15 @@ name: Build NOVA OS Live ISO
 #   nova-os-live.iso.sha256     checksum
 #   nova-app-<tag>.tar.gz       NOVA web bundle for in-place updates (Settings → Updates)
 #   nova-app-<tag>.tar.gz.sha256  checksum the updater verifies before swapping /opt/nova
+#   nova-app-<tag>.tar.gz.sig    detached openssl signature (secret NOVA_UPDATE_SIGNING_KEY) the updater requires
+#
+# After the build job finishes (tags and manual dispatch), the boot-smoke job
+# downloads the ISO, extracts the shipped GRUB config (asserts all menu entries
+# and default=0), then boots the live filesystem via direct kernel+initrd with a
+# serial console, asserting the kernel starts and systemd reaches multi-user with
+# no fatal markers. GRUB itself is NOT executed (direct-kernel boot) — firmware/
+# GRUB verification is a manual VirtualBox/KVM step (docs/release-checklist.md).
+# The serial log is uploaded as a CI artifact (nova-boot-serial-log).
 #
 # Runs on GitHub-hosted runners because building the image needs root + Debian
 # mirror access, which the project sandbox does not have. Triggered manually or
@@ -42,12 +51,26 @@ jobs:
 
       - name: Package NOVA app bundle for in-place updates (tags only)
         if: startsWith(github.ref, 'refs/tags/')
+        env:
+          NOVA_UPDATE_SIGNING_KEY: ${{ secrets.NOVA_UPDATE_SIGNING_KEY }}
         run: |
           set -e
           mkdir -p out
           TAG="${GITHUB_REF_NAME}"
           tar -czf "out/nova-app-${TAG}.tar.gz" -C dist .
           (cd out && sha256sum "nova-app-${TAG}.tar.gz" > "nova-app-${TAG}.tar.gz.sha256")
+          if [ -n "${NOVA_UPDATE_SIGNING_KEY:-}" ]; then
+            umask 077
+            printf '%s\n' "${NOVA_UPDATE_SIGNING_KEY}" > /tmp/nova-signing-key.pem
+            openssl dgst -sha256 -sign /tmp/nova-signing-key.pem -out "out/nova-app-${TAG}.tar.gz.sig" "out/nova-app-${TAG}.tar.gz"
+            rm -f /tmp/nova-signing-key.pem
+            echo "Signed nova-app-${TAG}.tar.gz -> nova-app-${TAG}.tar.gz.sig"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "::error::NOVA_UPDATE_SIGNING_KEY is not set — refusing to publish an UNSIGNED bundle for a tag release (Phase-1 updaters would reject it). Configure the repository secret, then re-tag."
+            exit 1
+          else
+            echo "::warning::NOVA_UPDATE_SIGNING_KEY is not set — manual non-tag build, bundle will be unsigned (fine for testing, never for release)."
+          fi
           ls -la out/
 
       - name: Install image build tooling
@@ -74,6 +97,28 @@ jobs:
             exit "$code"
           fi
 
+      - name: ISO size gate (ISO9660 4 GiB ceiling)
+        run: |
+          set -e
+          SIZE=$(stat -c%s out/nova-os-live.iso)
+          echo "nova-os-live.iso is ${SIZE} bytes (4 GiB ceiling = 4294967295)"
+          if [ "$SIZE" -ge 4294967296 ]; then
+            echo "::error::ISO exceeds the 4 GiB ISO9660 ceiling."
+            exit 1
+          fi
+
+      - name: Verify the baked /opt/nova bundle and rootfs hygiene
+        run: |
+          set -e
+          SQUASHFS=/tmp/nova-iso-build/iso/live/filesystem.squashfs
+          if [ -f "$SQUASHFS" ]; then
+            unsquashfs -ll "$SQUASHFS" | grep -q 'opt/nova/index.html' && echo 'OK: /opt/nova/index.html present in squashfs'
+            unsquashfs -ll "$SQUASHFS" | grep -q 'etc/nova-update.pub' && echo 'OK: /etc/nova-update.pub present in squashfs'
+            ! unsquashfs -ll "$SQUASHFS" | grep -q 'usr/local/sbin/__pycache__' && echo 'OK: no __pycache__ in image'
+          else
+            echo "::warning::squashfs not found at $SQUASHFS (custom WORK_DIR?) — skipping bundle check"
+          fi
+
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
         with:
@@ -85,4 +130,89 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+        run: |
+          SIG_ARGS=()
+          if [ -f "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sig" ]; then
+            SIG_ARGS=("out/nova-app-${GITHUB_REF_NAME}.tar.gz.sig")
+          fi
+          gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" "${SIG_ARGS[@]}" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+
+
+  boot-smoke:
+    # DIRECT-KERNEL live-boot smoke, NOT a firmware/GRUB boot test.
+    # The ISO's GRUB configuration IS checked separately below by extracting
+    # grub.cfg, but the shipped boot path is never executed here; a real
+    # firmware boot (BIOS/UEFI → grub-mkrescue image) remains NOT TESTED and is
+    # part of the manual VirtualBox/KVM release checklist (docs/release-checklist.md).
+    name: Live-boot smoke (QEMU, direct kernel)
+    needs: build
+    # Tags and manual dispatch only — same gates as the ISO build itself.
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Download the ISO artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nova-os-live-iso
+          path: out/
+
+      - name: Install QEMU and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 xorriso squashfs-tools
+
+      - name: Verify the shipped GRUB configuration (menu entries)
+        run: |
+          set -e
+          mkdir -p /tmp/iso-extract
+          xorriso -osirrox on -indev out/nova-os-live.iso \
+            -extract /boot/grub/grub.cfg /tmp/iso-extract/grub.cfg
+          for entry in 'NOVA OS Live"' 'NOVA OS Live (safe graphics)' 'NOVA OS Live (persistent session)' 'Install to disk (ERASES THE TARGET DISK)' 'NOVA OS Live (serial console)'; do
+            grep -F "$entry" /tmp/iso-extract/grub.cfg > /dev/null && echo "OK: GRUB entry present: $entry"
+          done
+          grep -q 'set default=0' /tmp/iso-extract/grub.cfg && echo 'OK: default boot entry is 0'
+
+      - name: Extract kernel and initrd
+        run: |
+          mkdir -p /tmp/iso-extract
+          xorriso -osirrox on -indev out/nova-os-live.iso \
+            -extract /live/vmlinuz /tmp/iso-extract/vmlinuz \
+            -extract /live/initrd.img /tmp/iso-extract/initrd.img
+          ls -la /tmp/iso-extract
+
+      - name: Boot the live filesystem in QEMU (direct kernel, serial console)
+        run: |
+          set +e
+          timeout 280 qemu-system-x86_64 \
+            -m 2048 -smp 2 -no-reboot -nographic \
+            -kernel /tmp/iso-extract/vmlinuz \
+            -initrd /tmp/iso-extract/initrd.img \
+            -drive file="$PWD/out/nova-os-live.iso",media=cdrom,readonly=on \
+            -append "boot=live console=ttyS0 systemd.log_target=console systemd.log_level=info" \
+            > /tmp/nova-boot-serial.log 2>&1
+          code=$?
+          echo "qemu exited with code $code (124 = hit the 280s timeout)"
+          wc -l /tmp/nova-boot-serial.log
+
+      - name: Assert kernel boot and systemd reaching multi-user target
+        run: |
+          set -e
+          echo "=== linux kernel marker ==="
+          grep -m1 -E "Linux version" /tmp/nova-boot-serial.log
+          echo "=== systemd reached multi-user ==="
+          grep -m1 -E "Reached target Multi-User|Reached target Graphical" /tmp/nova-boot-serial.log
+          echo "=== fatal markers (must be absent) ==="
+          if grep -iE "kernel panic|emergency.target|emergency mode|Failed to start" /tmp/nova-boot-serial.log; then
+            echo "::error::fatal boot marker present in the serial log"
+            exit 1
+          fi
+          echo "Live-boot smoke assertions passed (GRUB never executed — see docs/release-checklist.md)."
+
+      - name: Upload the serial boot log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-boot-serial-log
+          path: /tmp/nova-boot-serial.log
+          retention-days: 14

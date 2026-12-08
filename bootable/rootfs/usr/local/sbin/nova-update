@@ -6,8 +6,9 @@ Usage:
                          {"current": str, "latest": str,
                           "bundleAvailable": bool, "updateAvailable": bool}
   nova-update --apply    Download the latest released NOVA app bundle
-                         (nova-app-<tag>.tar.gz + .sha256 from GitHub Releases),
-                         verify it, atomically swap NOVA's web root, keep one
+                         (nova-app-<tag>.tar.gz + .sha256 + .sig from GitHub
+                         Releases), verify BOTH the signature (pinned key) and
+                         the SHA-256, atomically swap NOVA's web root, keep one
                          rollback copy, reload nginx, and print one JSON line:
                          {"ok": true, "version": str, "backup": str}
 
@@ -18,8 +19,12 @@ not touched — run `apt-get update && apt-get upgrade` as root for those.
 Notes:
   * A live USB without a persistence partition loses the update on reboot.
     Systems installed to a disk keep it permanently.
-  * Only the sha256 published next to the bundle in the same GitHub Release is
-    trusted; the download happens over HTTPS from github.com.
+  * Every release is signed with openssl (detached signature, .sig asset).
+    The public key is baked into this image at /etc/nova-update.pub — trust is
+    anchored in the image, not in the release assets. The SHA-256 sidecar is
+    kept as an additional integrity check, never as the trust root.
+  * The signature is verified BEFORE anything is extracted or touched.
+  * The download happens over HTTPS from github.com.
   * Rollback copy lives at /opt/nova.previous. To roll back manually:
       systemctl stop nginx && rm -rf /opt/nova && mv /opt/nova.previous /opt/nova
       && systemctl start nginx
@@ -28,6 +33,7 @@ Environment overrides (used by the build and by tests):
   NOVA_UPDATE_API     release metadata URL (default: the latest release of sebro2011/Nova-Os)
   NOVA_OPT_DIR        web root to swap (default: /opt/nova)
   NOVA_VERSION_FILE   version marker path (default: /etc/nova-os-version)
+  NOVA_UPDATE_PUBKEY  signature verification key (default: /etc/nova-update.pub)
 """
 
 import hashlib
@@ -44,7 +50,18 @@ REPO = os.environ.get("NOVA_UPDATE_REPO", "sebro2011/Nova-Os")
 API = os.environ.get("NOVA_UPDATE_API", f"https://api.github.com/repos/{REPO}/releases/latest")
 OPT_DIR = os.environ.get("NOVA_OPT_DIR", "/opt/nova")
 VERSION_FILE = os.environ.get("NOVA_VERSION_FILE", "/etc/nova-os-version")
+PUBLIC_KEY = os.environ.get("NOVA_UPDATE_PUBKEY", "/etc/nova-update.pub")
+AUDIT_LOG = os.environ.get("NOVA_UPDATE_AUDIT_LOG", "/var/log/nova-update.log")
 TIMEOUT = 30
+
+
+def audit(message: str) -> None:
+    # Best-effort audit trail; never breaks an update if logging fails.
+    try:
+        with open(AUDIT_LOG, "a", encoding="utf-8") as handle:
+            handle.write(f"{__import__('datetime').datetime.now().isoformat(timespec='seconds')} {message}\n")
+    except OSError:
+        pass
 
 
 def emit(payload, code=0):
@@ -91,6 +108,28 @@ def download(url, dest):
         shutil.copyfileobj(response, out, 1024 * 1024)
 
 
+def verify_signature(archive: str, signature: str) -> None:
+    """Verify the detached openssl signature against the pinned image key.
+
+    Prints nothing on success; on ANY failure emits the error payload and
+    exits non-zero BEFORE the archive is extracted or /opt/nova is touched.
+    """
+    if not os.path.isfile(PUBLIC_KEY):
+        emit({"error": f"signature verification key missing at {PUBLIC_KEY} — this image cannot apply updates (reinstall from the latest ISO)"}, 9)
+    try:
+        proc = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-verify", PUBLIC_KEY, "-signature", signature, archive],
+            capture_output=True, text=True, timeout=60,
+        )
+    except FileNotFoundError:
+        emit({"error": "openssl is not installed on this system — signature verification is impossible; refusing to update"}, 9)
+    except subprocess.TimeoutExpired:
+        emit({"error": "signature verification timed out — refusing to update"}, 9)
+    if proc.returncode != 0 or "Verified OK" not in proc.stdout:
+        detail = (proc.stderr or proc.stdout or "unknown").strip().splitlines()
+        emit({"error": "signature verification FAILED — update aborted before any change (" + (detail[-1] if detail else "openssl refused") + ")"}, 4)
+
+
 def cmd_check():
     try:
         release = fetch_json(API)
@@ -99,12 +138,14 @@ def cmd_check():
     tag = release.get("tag_name") or "unknown"
     bundle_name = f"nova-app-{tag}.tar.gz"
     bundle = find_asset(release, bundle_name)
+    signature = find_asset(release, f"{bundle_name}.sig")
     current = current_version()
     emit({
         "current": current,
         "latest": tag,
         "bundleAvailable": bundle is not None,
-        "updateAvailable": bundle is not None and tag != current,
+        "signatureAvailable": signature is not None,
+        "updateAvailable": bundle is not None and signature is not None and tag != current,
     })
 
 
@@ -123,18 +164,24 @@ def cmd_apply():
 
     bundle_name = f"nova-app-{tag}.tar.gz"
     checksum_name = f"{bundle_name}.sha256"
+    sig_name = f"{bundle_name}.sig"
     bundle = find_asset(release, bundle_name)
     checksum = find_asset(release, checksum_name)
+    signature = find_asset(release, sig_name)
     if bundle is None or checksum is None:
         emit({"error": f"release {tag} does not ship {bundle_name} (+ .sha256). Reinstall from the latest ISO instead."}, 2)
+    if signature is None:
+        emit({"error": f"release {tag} is not signed (missing {sig_name}). This image refuses unsigned updates — reinstall from the latest ISO."}, 2)
 
     work = tempfile.mkdtemp(prefix="nova-update-")
     try:
         archive = os.path.join(work, bundle_name)
         checksum_file = os.path.join(work, checksum_name)
+        sig_file = os.path.join(work, sig_name)
         try:
             download(bundle["browser_download_url"], archive)
             download(checksum["browser_download_url"], checksum_file)
+            download(signature["browser_download_url"], sig_file)
         except Exception as error:  # noqa: BLE001
             emit({"error": f"download failed: {error}"}, 7)
 
@@ -143,17 +190,25 @@ def cmd_apply():
         actual = sha256_file(archive)
         if actual != expected:
             emit({"error": "checksum mismatch — aborting before any change is applied"}, 4)
+        # Trust root: pinned public key, checked before a single byte is extracted.
+        verify_signature(archive, sig_file)
 
         staging = os.path.join(work, "staging")
         os.makedirs(staging)
         try:
             with tarfile.open(archive, "r:gz") as tar:
+                staging_root = os.path.realpath(staging)
                 for member in tar.getmembers():
                     name = member.name
                     if os.path.isabs(name) or ".." in name.split("/"):
                         emit({"error": f"refusing unsafe archive member: {name}"}, 8)
                     if member.issym() or member.islnk():
                         emit({"error": f"refusing symlink in archive member: {name}"}, 8)
+                    if member.isdev() or member.isfifo():
+                        emit({"error": f"refusing device/FIFO member: {name}"}, 8)
+                    target = os.path.realpath(os.path.join(staging, name))
+                    if target != staging_root and not target.startswith(staging_root + os.sep):
+                        emit({"error": f"archive member escapes staging directory: {name}"}, 8)
                 tar.extractall(staging)
         except tarfile.TarError as error:
             emit({"error": f"could not extract {bundle_name}: {error}"}, 8)
@@ -174,10 +229,12 @@ def cmd_apply():
                     os.rename(previous, OPT_DIR)
             except OSError:
                 pass
+            audit(f"FAILED swap to {tag}: {error} (rollback attempted)")
             emit({"error": f"swap failed (rolled back if possible): {error}"}, 5)
 
         with open(VERSION_FILE, "w", encoding="utf-8") as handle:
             handle.write(tag + "\n")
+        audit(f"applied {tag} (previous bundle kept at {previous})")
         for root, dirs, files in os.walk(OPT_DIR):
             os.chmod(root, 0o755)
             for name in files:
