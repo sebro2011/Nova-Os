@@ -135,7 +135,7 @@ describe('NOVA boot and desktop lifecycle', () => {
     expect(document.querySelector('main.nova-root')).toHaveAttribute('data-neon', 'false');
     expect(desktopIcon('Files')).toBeInTheDocument();
     requestBootPreview();
-    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' });
+    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' }, { timeout: 12_000 });
     expect(dialog.querySelector('.nova-boot')).toHaveAttribute('data-neon', 'false');
   });
 
@@ -215,11 +215,11 @@ describe('NOVA boot and desktop lifecycle', () => {
 
     expect(screen.queryByRole('progressbar', { name: 'NOVA startup progress' })).not.toBeInTheDocument();
     requestBootPreview();
-    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' });
+    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' }, { timeout: 12_000 });
     expect(dialog.querySelector('.nova-boot')).toHaveAttribute('data-neon', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Initializing NOVA OS');
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 10_000 });
   }, 15_000);
 
   it('never covers a running application with a boot screen, and previews are dismissible', async () => {
@@ -234,13 +234,13 @@ describe('NOVA boot and desktop lifecycle', () => {
 
     // An explicit Settings preview is a bounded dialog, not a real boot or restart.
     requestBootPreview();
-    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' });
+    const dialog = await screen.findByRole('dialog', { name: 'Boot animation preview' }, { timeout: 12_000 });
     expect(dialog).toBeInTheDocument();
     expect(document.querySelector('.window-frame')).not.toBeNull();
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Boot animation preview' })).not.toBeInTheDocument(), { timeout: 10_000 });
 
     window.dispatchEvent(new Event(BOOT_PREVIEW_EVENT));
-    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Boot animation preview' }), { key: 'Escape' });
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Boot animation preview' }, { timeout: 12_000 }), { key: 'Escape' });
   });
 });

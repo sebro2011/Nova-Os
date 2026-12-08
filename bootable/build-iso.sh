@@ -190,15 +190,23 @@ test -x /usr/bin/openbox-session
 test -x /usr/local/sbin/nova-agent.py
 test -x /usr/local/sbin/nova-install
 test -x /usr/local/sbin/nova-update
+test -x /usr/local/sbin/nova-power
+test -x /usr/local/sbin/nova-wifi
 python3 -m py_compile /usr/local/sbin/nova-agent.py
 python3 -m py_compile /usr/local/sbin/nova-update
+python3 -m py_compile /usr/local/sbin/nova-power
+python3 -m py_compile /usr/local/sbin/nova-wifi
+rm -rf /usr/local/sbin/__pycache__
 bash -n /usr/local/sbin/nova-install
 grep -q '/__agent/' /etc/nginx/sites-available/nova
+grep -q '"/stats"' /usr/local/sbin/nova-agent.py
 grep -q 'nova.install=1' /etc/xdg/openbox/autostart
 test -f /etc/sudoers.d/nova-install
 test -f /etc/sudoers.d/nova-update
+test -f /etc/sudoers.d/nova-system
 chmod 440 /etc/sudoers.d/nova-install
 chmod 440 /etc/sudoers.d/nova-update
+chmod 440 /etc/sudoers.d/nova-system
 test -s /etc/nova-os-version
 chromium --version
 if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then

@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Reserved, logged power actions for the NOVA OS image.
+
+The only commands this script will run are poweroff, reboot and suspend via
+systemctl. Anything else is rejected. It exists so the kiosk's Quick Settings
+can offer a power menu without handing the browser a general-purpose root
+shell: `nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-power`.
+"""
+
+import json
+import subprocess
+import sys
+
+ACTIONS = {"poweroff", "reboot", "suspend"}
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ACTIONS:
+        print(json.dumps({"error": "usage: nova-power [poweroff|reboot|suspend]"}))
+        return 64
+    action = sys.argv[1]
+    subprocess.call(["systemctl", action])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
