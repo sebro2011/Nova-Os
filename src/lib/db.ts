@@ -1,9 +1,12 @@
 import type { BrowserBookmark, BrowserHistoryEntry, CalendarEvent, FileNode, Note, WebsiteShortcut } from '../types';
 
 const DATABASE_NAME = 'nova-web-os';
-const DATABASE_VERSION = 3;
+const DATABASE_VERSION = 4;
 
-export type StoreName = 'files' | 'notes' | 'events' | 'history' | 'bookmarks' | 'websites' | 'wallpapers' | 'meta';
+// 'handles' persists FileSystemDirectoryHandles for the host-folder
+// (File System Access API) feature; it is device-local by nature and never
+// part of DatabaseSnapshot exports/backups.
+export type StoreName = 'files' | 'notes' | 'events' | 'history' | 'bookmarks' | 'websites' | 'wallpapers' | 'meta' | 'handles';
 
 interface MetaRecord {
   key: string;
@@ -45,6 +48,7 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!database.objectStoreNames.contains('websites')) database.createObjectStore('websites', { keyPath: 'id' });
       if (!database.objectStoreNames.contains('wallpapers')) database.createObjectStore('wallpapers', { keyPath: 'id' });
       if (!database.objectStoreNames.contains('meta')) database.createObjectStore('meta', { keyPath: 'key' });
+      if (!database.objectStoreNames.contains('handles')) database.createObjectStore('handles', { keyPath: 'key' });
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -133,7 +137,7 @@ const seedFiles: FileNode[] = [
   { id: 'root', parentId: null, name: 'NOVA', kind: 'folder', content: '', mimeType: '', createdAt: seedTime, updatedAt: seedTime, trashed: false },
   { id: 'home', parentId: 'root', name: 'Home', kind: 'folder', content: '', mimeType: '', createdAt: seedTime, updatedAt: seedTime, trashed: false },
   { id: 'documents', parentId: 'home', name: 'Documents', kind: 'folder', content: '', mimeType: '', createdAt: seedTime, updatedAt: seedTime, trashed: false },
-  { id: 'welcome-file', parentId: 'documents', name: 'Welcome.txt', kind: 'file', content: 'Welcome to NOVA Web OS.\n\nThis virtual file system lives in IndexedDB in this browser. It cannot access your Windows files unless you explicitly import them.\n\nExport a NOVA backup from Settings → Data to keep a portable copy.', mimeType: 'text/plain', createdAt: seedTime, updatedAt: seedTime, trashed: false },
+  { id: 'welcome-file', parentId: 'documents', name: 'Welcome.txt', kind: 'file', content: 'Welcome to NOVA Web OS.\n\nThis virtual file system lives in IndexedDB in this browser. It cannot access your real files unless you explicitly choose a folder in Files → This PC (Chrome and Edge) — and even then, NOVA sees only that folder.\n\nExport a NOVA backup from Settings → Data to keep a portable copy. A backup never contains your real files or folders.', mimeType: 'text/plain', createdAt: seedTime, updatedAt: seedTime, trashed: false },
   { id: 'shortcuts-file', parentId: 'documents', name: 'Shortcuts.txt', kind: 'file', content: 'Ctrl + K: Global search\nCtrl + Alt + T: Terminal\nAlt + M: Minimize active window\nAlt + W: Close active window\nF1: Help Center\nEscape: Close overlays', mimeType: 'text/plain', createdAt: seedTime, updatedAt: seedTime, trashed: false },
 ];
 
