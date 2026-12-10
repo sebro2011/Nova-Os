@@ -1,4 +1,2 @@
-# Quick Settings on the NOVA OS image: power menu + Wi-Fi join. Like the
-# updater, these persist on installed systems by design and nothing else
-# does. Both scripts pin their action and arguments.
-nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-power, /usr/local/sbin/nova-wifi
+# Power/Wi-Fi use the unprivileged desktop session bridge and normal OS
+# authorization. No passwordless sudo grant or polkit override is shipped.

@@ -1,12 +1,13 @@
 name: Build NOVA OS Live ISO
 
 # Produces bootable/out artifacts:
-#   nova-os-live.iso            hybrid BIOS/UEFI live image (Debian + NOVA kiosk)
+#   nova-os-live.iso            hybrid BIOS/UEFI live image (Ubuntu 24.04 LTS + NOVA desktop)
 #   nova-os-live.iso.sha256     checksum
 #   nova-app-<tag>.tar.gz       NOVA web bundle for in-place updates (Settings → Updates)
-#   nova-app-<tag>.tar.gz.sha256  checksum the updater verifies before swapping /opt/nova
+#   nova-app-<tag>.tar.gz.sha256  checksum
+#   nova-app-<tag>.tar.gz.manifest.json (+ .sig)  signed tag/name/size/digest
 #
-# Runs on GitHub-hosted runners because building the image needs root + Debian
+# Runs on GitHub-hosted runners because building the image needs root + Ubuntu
 # mirror access, which the project sandbox does not have. Triggered manually or
 # by pushing a `nova-os-v*` tag (tags also publish a GitHub Release).
 
@@ -37,6 +38,11 @@ jobs:
       - name: Verify (typecheck + lint + tests)
         run: npm run typecheck && npm run lint && npm test
 
+      - name: Validate Ubuntu image configuration
+        run: |
+          bash bootable/tests/test-image-config.sh
+          python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
+
       - name: Build NOVA production bundle
         run: npm run build
 
@@ -50,18 +56,26 @@ jobs:
           (cd out && sha256sum "nova-app-${TAG}.tar.gz" > "nova-app-${TAG}.tar.gz.sha256")
           ls -la out/
 
+      - name: Sign and verify release manifest against pinned image public keys
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          NOVA_UPDATE_SIGNING_KEY: ${{ secrets.NOVA_UPDATE_SIGNING_KEY }}
+        run: |
+          python3 tools/sign-nova-update.py --tag "$GITHUB_REF_NAME" \
+            --archive "out/nova-app-${GITHUB_REF_NAME}.tar.gz" --output-dir out
+
       - name: Install image build tooling
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
-            grub-pc-bin grub-efi-amd64-bin
+            grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
 
       - name: Build the live ISO
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          sudo SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
+          sudo UBUNTU_SUITE=noble SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
           code=$?
           tail -n 120 /tmp/iso-build.log
           if [ "$code" -ne 0 ]; then
@@ -74,6 +88,15 @@ jobs:
             exit "$code"
           fi
 
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-ubuntu-build-log
+          path: /tmp/iso-build.log
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
         with:
@@ -85,4 +108,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json.sig" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes

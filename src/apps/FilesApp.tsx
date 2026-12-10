@@ -4,7 +4,8 @@ import {
   FolderPlus, FolderOpen, HardDrive, Home, Pencil, RotateCcw, Search, Trash2, Upload, X,
 } from 'lucide-react';
 import { AppError, AppLoading } from '../components/AppStates';
-import HostFolderView from './HostFolderView';
+import HostFolderView, { type HostFolderHandle } from './HostFolderView';
+import DiskFilesView, { type DiskFilesHandle } from './DiskFilesView';
 import { isHostFolderSupported } from '../lib/hostFiles';
 import { useNotifications } from '../context/NotificationContext';
 import { useLauncher } from '../context/LaunchContext';
@@ -35,6 +36,9 @@ export default function FilesApp() {
   const dialogRef = useModalFocus<HTMLFormElement>(Boolean(dialog), () => setDialog(null));
   const hostSupported = isHostFolderSupported();
   const [hostMode, setHostMode] = useState(false);
+  const [diskMode, setDiskMode] = useState(false);
+  const diskViewRef = useRef<DiskFilesHandle>(null);
+  const hostViewRef = useRef<HostFolderHandle>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -83,6 +87,9 @@ export default function FilesApp() {
     if (!intent?.recordId) return;
     const target = files.find((file) => file.id === intent.recordId);
     if (!target) return;
+    if (diskMode && diskViewRef.current && !diskViewRef.current.canLeave()) return;
+    if (hostMode && hostViewRef.current && !hostViewRef.current.canLeave()) return;
+    setDiskMode(false); setHostMode(false);
     setQuery('');
     setSelectedId(target.id);
     if (target.trashed) setCurrentFolderId('trash');
@@ -97,7 +104,7 @@ export default function FilesApp() {
       setEditorFileId(target.id);
       setEditorContent(target.content);
     }
-  }, [loading, files, consumeLaunchIntent, openApp]);
+  }, [loading, files, consumeLaunchIntent, openApp, diskMode, hostMode]);
 
   useEffect(() => {
     if (loading || currentFolderId === 'trash') return;
@@ -126,7 +133,17 @@ export default function FilesApp() {
     };
   }, [editorDirty]);
 
+  const openDiskMode = () => {
+    if (diskMode) return;
+    if (hostMode && hostViewRef.current && !hostViewRef.current.canLeave()) return;
+    if (editorDirty && !window.confirm('Discard unsaved text changes?')) return;
+    setHostMode(false); setDiskMode(true); setSelectedId(null); setEditorFileId(null); setDialog(null); setQuery('');
+  };
+
   const openHostMode = () => {
+    if (hostMode) return;
+    if (diskMode && diskViewRef.current && !diskViewRef.current.canLeave()) return;
+    setDiskMode(false);
     if (editorDirty && !window.confirm('Discard unsaved text changes?')) return;
     setHostMode(true);
     setSelectedId(null);
@@ -141,6 +158,9 @@ export default function FilesApp() {
   };
 
   const navigate = (id: string) => {
+    if (hostMode && hostViewRef.current && !hostViewRef.current.canLeave()) return;
+    if (diskMode && diskViewRef.current && !diskViewRef.current.canLeave()) return;
+    setDiskMode(false);
     if (editorDirty && !window.confirm('Discard unsaved text changes?')) return;
     setHostMode(false);
     setCurrentFolderId(id);
@@ -290,24 +310,22 @@ export default function FilesApp() {
     }
   };
 
-  if (loading) return <AppLoading label="Opening your virtual file system…" />;
-  if (error && !files.length) return <AppError message={error} onRetry={() => { setLoading(true); void load(); }} />;
-
   return (
     <div className="flex h-full bg-black/5">
       <aside className="hidden w-40 shrink-0 flex-col border-r border-ink/[0.06] bg-black/10 p-2.5 sm:flex">
         <p className="eyebrow px-2 py-2">PLACES</p>
         {[['home', 'Home', Home], ['root', 'All files', HardDrive]].map(([id, label, Icon]) => {
           const PlaceIcon = Icon as typeof Home;
-          return <button key={id as string} className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${currentFolderId === id && !hostMode ? 'bg-[rgba(var(--accent-rgb),0.12)] accent-text' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={() => navigate(id as string)}><PlaceIcon size={15} />{label as string}</button>;
+          return <button key={id as string} className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${currentFolderId === id && !hostMode && !diskMode ? 'bg-[rgba(var(--accent-rgb),0.12)] accent-text' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={() => navigate(id as string)}><PlaceIcon size={15} />{label as string}</button>;
         })}
+        <button className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs ${diskMode ? 'accent-surface' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={openDiskMode} aria-pressed={diskMode}><HardDrive size={15} />On this device<span className="ml-auto text-[8px] text-muted">OS</span></button>
         {hostSupported && <button className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${hostMode ? 'bg-[rgba(var(--accent-rgb),0.12)] accent-text' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={openHostMode} aria-pressed={hostMode}><FolderOpen size={15} />This PC<span className="ml-auto text-[8px] font-semibold uppercase tracking-wider text-muted">Disk</span></button>}
         <div className="my-2 h-px bg-ink/[0.06]" />
-        <button className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs ${currentFolderId === 'trash' && !hostMode ? 'bg-ink/[0.07] text-ink/80' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={() => navigate('trash')}><Trash2 size={15} />Trash<span className="ml-auto text-[9px] text-muted">{files.filter((file) => file.trashed).length}</span></button>
-        <div className="mt-auto rounded-xl border border-ink/[0.055] p-2.5 text-[9px] leading-4 text-muted">{hostSupported ? <>Virtual files or a real<br />folder — your choice.</> : <>Virtual storage only.<br />No direct disk access.</>}</div>
+        <button className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs ${currentFolderId === 'trash' && !hostMode && !diskMode ? 'bg-ink/[0.07] text-ink/80' : 'text-ink/65 hover:bg-ink/[0.04]'}`} onClick={() => navigate('trash')}><Trash2 size={15} />Trash<span className="ml-auto text-[9px] text-muted">{files.filter((file) => file.trashed).length}</span></button>
+        <div className="mt-auto rounded-xl border border-ink/[0.055] p-2.5 text-[9px] leading-4 text-muted">{hostSupported ? <>Virtual files or a real<br />folder — your choice.</> : <>Virtual storage, or personal<br />folders on the NOVA image.</>}</div>
       </aside>
 
-      {hostMode ? <HostFolderView onExit={() => setHostMode(false)} /> : <section className="flex min-w-0 flex-1 flex-col">
+      {diskMode ? <DiskFilesView ref={diskViewRef} onExit={() => navigate(currentFolderId)} /> : hostMode ? <HostFolderView ref={hostViewRef} onExit={() => setHostMode(false)} /> : loading ? <AppLoading label="Opening your virtual file system…" /> : error && !files.length ? <AppError message={error} onRetry={() => { setLoading(true); void load(); }} /> : <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex min-h-12 flex-wrap items-center gap-1 border-b border-ink/[0.06] px-2.5 py-2">
           <button className="icon-button" onClick={() => currentFolder?.parentId && navigate(currentFolder.parentId)} disabled={!currentFolder?.parentId} aria-label="Parent folder"><ArrowLeft size={15} /></button>
           <span className="mx-1 h-5 w-px bg-ink/[0.07]" />
@@ -329,9 +347,9 @@ export default function FilesApp() {
         </div>
 
         <nav className="app-scroll flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-ink/[0.05] px-2 sm:hidden" aria-label="File places">
-          {[['home', 'Home', Home], ['root', 'All files', HardDrive], ...(hostSupported ? [['host', 'This PC', FolderOpen]] : []), ['trash', 'Trash', Trash2]].map(([id, label, Icon]) => {
+          {[['home', 'Home', Home], ['root', 'All files', HardDrive], ['device', 'On this device', HardDrive], ...(hostSupported ? [['host', 'This PC', FolderOpen]] : []), ['trash', 'Trash', Trash2]].map(([id, label, Icon]) => {
             const PlaceIcon = Icon as typeof Home;
-            return <button key={id as string} className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] ${(id === 'host' ? hostMode : currentFolderId === id && !hostMode) ? 'bg-[rgba(var(--accent-rgb),0.12)] accent-text' : 'text-ink/65'}`} onClick={() => (id === 'host' ? openHostMode() : navigate(id as string))}><PlaceIcon size={13} />{label as string}</button>;
+            return <button key={id as string} className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[10px] ${(id === 'host' ? hostMode : currentFolderId === id && !hostMode) ? 'bg-[rgba(var(--accent-rgb),0.12)] accent-text' : 'text-ink/65'}`} onClick={() => (id === 'device' ? openDiskMode() : id === 'host' ? openHostMode() : navigate(id as string))}><PlaceIcon size={13} />{label as string}</button>;
           })}
         </nav>
 

@@ -4,7 +4,8 @@
 The only commands this script will run are poweroff, reboot and suspend via
 systemctl. Anything else is rejected. It exists so the kiosk's Quick Settings
 can offer a power menu without handing the browser a general-purpose root
-shell: `nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-power`.
+shell. Legacy CLI only; Quick Settings now uses the session-owned DBus bridge.
+No passwordless sudo grant is shipped for this helper.
 """
 
 import json
@@ -19,8 +20,7 @@ def main():
         print(json.dumps({"error": "usage: nova-power [poweroff|reboot|suspend]"}))
         return 64
     action = sys.argv[1]
-    subprocess.call(["systemctl", action])
-    return 0
+    return subprocess.call(["systemctl", action])
 
 
 if __name__ == "__main__":

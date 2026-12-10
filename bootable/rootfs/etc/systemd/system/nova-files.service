@@ -1,0 +1,30 @@
+[Unit]
+Description=NOVA scoped personal file service (loopback only)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=nova
+Group=nova
+ExecStart=/usr/bin/python3 /usr/local/sbin/nova-files.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+UMask=0077
+ProtectSystem=strict
+ProtectHome=tmpfs
+# Only these user folders are visible inside the private /home namespace.
+# All sources are created by the image builder, not by an HTTP request.
+BindPaths=/home/nova/Documents /home/nova/Downloads /home/nova/Desktop /home/nova/Pictures /home/nova/Music /home/nova/Videos
+ReadWritePaths=/home/nova/Documents /home/nova/Downloads /home/nova/Desktop /home/nova/Pictures /home/nova/Music /home/nova/Videos
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

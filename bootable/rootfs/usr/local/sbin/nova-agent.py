@@ -16,8 +16,9 @@ Endpoints:
 
 Security notes:
   * binds 127.0.0.1 only; nginx proxies it under /__agent/ for the same origin
-  * runs as the unprivileged `nova` user (no sudo unless a command uses it;
-    `sudo` is limited to nova-install and nova-system, see /etc/sudoers.d/)
+  * runs as unprivileged `nova`, with NoNewPrivileges: sudo cannot elevate
+  * exact Host/Origin + custom header + in-memory expiring execution tokens
+  * trusted same-origin scripts can obtain tokens: this is not XSS isolation
   * executes with a hard timeout and an output cap; nothing is buffered
     beyond MAX_OUT
   * not a privilege boundary against a determined attacker on the same box —
@@ -27,6 +28,11 @@ Security notes:
 import json
 import os
 import subprocess
+import secrets
+import selectors
+import signal
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
@@ -34,6 +40,93 @@ PORT = 8081
 MAX_CMD_BYTES = 8_192
 MAX_OUT = 512 * 1024
 TIMEOUT_SECONDS = 15
+ORIGIN = "http://127.0.0.1:8080"
+SESSION_TTL = 3600
+MAX_BODY = MAX_CMD_BYTES * 6 + 128
+
+
+class Sessions:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.tokens = {}
+
+    def issue(self):
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = {key: value for key, value in self.tokens.items() if value > now}
+            if len(self.tokens) >= 16:
+                self.tokens.pop(next(iter(self.tokens)))
+            token = secrets.token_urlsafe(32)
+            self.tokens[token] = now + SESSION_TTL
+            return token
+
+    def valid(self, token):
+        with self.lock:
+            if not token or self.tokens.get(token, 0) <= time.monotonic():
+                self.tokens.pop(token, None)
+                return False
+            self.tokens[token] = time.monotonic() + SESSION_TTL
+            return True
+
+
+def run_command(command, cwd="/home/nova", timeout=TIMEOUT_SECONDS):
+    """Bound output while reading, and reap the whole command process group.
+
+    This is a short command runner, deliberately not a persistent PTY or daemon
+    launcher. Background children cannot outlive the request.
+    """
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    truncated = False
+    timed_out = False
+    proc = subprocess.Popen(["/bin/bash", "-lc", command], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            cwd=cwd, start_new_session=True)
+    def kill_group():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
+            selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
+            deadline = time.monotonic() + timeout
+            while selector.get_map():
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    kill_group()
+                    break
+                if proc.poll() is not None:
+                    kill_group()
+                for key, _ in selector.select(min(.1, max(0, deadline - time.monotonic()))):
+                    chunk = os.read(key.fileobj.fileno(), 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                        continue
+                    target = output[key.data]
+                    remaining = MAX_OUT - len(target)
+                    target.extend(chunk[:remaining])
+                    truncated = truncated or len(chunk) > remaining
+            remaining = deadline - time.monotonic()
+            try:
+                proc.wait(timeout=max(.001, remaining))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                kill_group()
+                proc.wait()
+    finally:
+        kill_group()
+        proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
+    result = {name: data.decode("utf-8", errors="replace") for name, data in output.items()}
+    if timed_out:
+        result["stderr"] += f"\ncommand timed out after {timeout:g}s"
+    if truncated:
+        result["stderr"] += "\n[output truncated]"
+    result["code"] = 124 if timed_out else proc.returncode
+    return result
+
 
 
 def _cpu_times():
@@ -134,58 +227,81 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
+    def allowed(self, write=False):
+        return (self.headers.get("Host") in ("127.0.0.1:8080", "127.0.0.1:8081")
+                and self.headers.get("X-Nova-Agent") == "1"
+                and self.headers.get("Origin", "" if write else ORIGIN) == ORIGIN
+                and self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none"))
+
     def do_GET(self):
+        if not self.allowed():
+            self._send(403, {"error": "Local same-origin agent access required."})
+            return
         if self.path == "/stats":
             try:
                 self._send(200, _stats())
-            except Exception as exc:  # never leak a traceback
-                self._send(500, {"error": f"stats error: {exc}"})
-            return
-
-        if self.path in ("/", "/health"):
-            self._send(200, {"ok": True, "service": "nova-agent", "shell": "/bin/bash"})
+            except Exception:
+                self._send(500, {"error": "Could not read machine statistics."})
+        elif self.path == "/health":
+            self._send(200, {"ok": True, "service": "nova-agent", "apiVersion": 2, "shell": "/bin/bash"})
         else:
             self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/exec":
+        if not self.allowed(True):
+            self._send(403, {"error": "Local same-origin agent access required."})
+            return
+        if self.path not in ("/session", "/exec"):
             self._send(404, {"error": "not found"})
             return
         try:
-            length = min(int(self.headers.get("Content-Length", "0") or "0"), MAX_CMD_BYTES + 1024)
-            if length <= 0:
-                self._send(400, {"error": "missing body"})
+            self.connection.settimeout(5)
+            length = int(self.headers.get("Content-Length", "0"))
+            if (not 0 < length <= MAX_BODY or self.headers.get("Transfer-Encoding")
+                    or self.headers.get("Content-Type") != "application/json"):
+                raise ValueError("A bounded JSON body is required.")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/session":
+                if payload != {}:
+                    raise ValueError("Session request must be empty.")
+                self._send(200, {"token": self.server.sessions.issue()})
                 return
-            raw = self.rfile.read(length)
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
-            command = payload.get("command")
-            if not isinstance(command, str) or not command.strip():
-                self._send(400, {"error": "command required"})
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Bearer ") or not self.server.sessions.valid(auth[7:]):
+                self._send(401, {"error": "Agent session expired. Retry the command to reconnect."})
                 return
-            command = command[:MAX_CMD_BYTES]
-            proc = subprocess.run(
-                ["/bin/bash", "-lc", command],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=TIMEOUT_SECONDS,
-                cwd="/home/nova",
-            )
-            self._send(200, {
-                "stdout": proc.stdout[-MAX_OUT:],
-                "stderr": proc.stderr[-MAX_OUT:],
-                "code": proc.returncode,
-            })
-        except subprocess.TimeoutExpired:
-            self._send(200, {"stdout": "", "stderr": f"command timed out after {TIMEOUT_SECONDS}s", "code": 124})
-        except (json.JSONDecodeError, ValueError):
-            self._send(400, {"error": "invalid JSON body"})
-        except Exception as exc:  # never leak a traceback into the browser
-            self._send(500, {"error": f"agent error: {exc}"})
+            if not isinstance(payload, dict) or set(payload) != {"command"}:
+                raise ValueError("Exactly one command field is required.")
+            command = payload["command"]
+            if (not isinstance(command, str) or not command.strip() or "\x00" in command
+                    or len(command.encode("utf-8")) > MAX_CMD_BYTES):
+                raise ValueError("Command must be nonempty text of at most 8192 UTF-8 bytes.")
+        except (ValueError, UnicodeError, OSError):
+            self._send(400, {"error": "Invalid command request or body limit exceeded."})
+            return
+        if not self.server.command_lock.acquire(blocking=False):
+            self._send(409, {"error": "Another terminal command is running."})
+            return
+        try:
+            result = run_command(command)
+        except Exception:
+            self._send(500, {"error": "Could not execute the command."})
+        else:
+            self._send(200, result)
+        finally:
+            self.server.command_lock.release()
+
+
+def make_server(address=(HOST, PORT)):
+    server = ThreadingHTTPServer(address, Handler)
+    server.sessions = Sessions()
+    server.command_lock = threading.Lock()
+    return server
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    make_server().serve_forever()

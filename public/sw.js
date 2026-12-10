@@ -1,6 +1,6 @@
 // Bump CACHE_VERSION whenever cached public/ assets or shell behavior change so
 // every update drops stale copies instead of serving them cache-first forever.
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const SHELL_CACHE = `nova-shell-${CACHE_VERSION}`;
 const STATIC_CACHE = `nova-static-${CACHE_VERSION}`;
 const SHELL = [
@@ -35,6 +35,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.protocol !== self.location.protocol) return;
+  // Private local APIs must never enter shell/static caches or offline SPA fallbacks.
+  if (['/__files/', '/__native/', '/__agent/', '/__update/', '/__desktop/'].some((prefix) => url.pathname.startsWith(prefix))) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(

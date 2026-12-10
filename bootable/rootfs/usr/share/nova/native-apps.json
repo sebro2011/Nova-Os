@@ -1,0 +1,6 @@
+[
+  { "id": "org.videolan.VLC", "name": "VLC", "description": "Native audio and video player", "category": "Media" },
+  { "id": "org.gimp.GIMP", "name": "GIMP", "description": "Raster image editing and photo retouching", "category": "Graphics" },
+  { "id": "org.inkscape.Inkscape", "name": "Inkscape", "description": "Vector illustration and SVG editing", "category": "Graphics" },
+  { "id": "org.libreoffice.LibreOffice", "name": "LibreOffice", "description": "Native documents, spreadsheets, and presentations", "category": "Productivity" }
+]

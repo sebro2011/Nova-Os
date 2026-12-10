@@ -1,0 +1,8 @@
+# Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor. Permit
+# Firefox's own sandbox without turning that restriction off system-wide.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile nova-firefox /usr/lib/firefox/firefox{,-bin} flags=(unconfined) {
+    userns,
+}

@@ -254,7 +254,7 @@ export default function SettingsApp() {
           </>}
 
           {tab === 'updates' && <>
-            <p className="eyebrow">WINDOWS-UPDATE STYLE</p><h2 className="mt-1.5 text-xl font-semibold">Updates</h2><p className="mt-1.5 text-[11px] leading-5 text-muted">NOVA OS can update itself from this machine — the way Windows Update does. Downloads are verified before anything changes, and your local data is never touched.</p>
+            <p className="eyebrow">NOVA INTERFACE UPDATES</p><h2 className="mt-1.5 text-xl font-semibold">Updates</h2><p className="mt-1.5 text-[11px] leading-5 text-muted">Update the NOVA interface from this image. Downloads require a trusted release signature and matching checksum. Ubuntu packages, kernel, system services, and Flatpak apps use separate update paths.</p>
             <div className="mt-5"><UpdatesPanel /></div>
           </>}
 

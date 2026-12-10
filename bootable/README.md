@@ -1,226 +1,264 @@
-# NOVA OS Live — bootable ISO / USB image
+# NOVA OS — Ubuntu-based custom live system
 
-NOVA is a web app; it is not a standalone kernel. The closest honest thing — and what this
-directory builds — is a **live Linux system whose only job is to run NOVA fullscreen**.
-Boot it from a USB stick or CD/DVD, get the NOVA desktop with zero setup, and remove the
-USB to return to your normal machine untouched. Your internal disk is never mounted,
-partitioned, or modified.
+This directory builds an **Ubuntu 24.04 LTS (Noble Numbat), amd64** derivative
+with NOVA as its desktop shell. It is a real Linux userspace/kernel underneath a
+web-based desktop, not a new kernel or a reskinned Ubuntu GNOME session. The
+browser-only NOVA deployment continues to work independently.
 
-> Status: the ISO builds reproducibly in the GitHub Actions workflow — see
-> [releases](https://github.com/sebro2011/Nova-Os/releases) for `nova-os-live.iso`.
-> v2.0 adds an installer (install to an internal disk), a real local bash behind the NOVA
-> Terminal, and a Windows-Update-style updater: **Settings → Updates** on the image checks
-> GitHub Releases, verifies (SHA-256) and applies the new interface in place. The kiosk
-> remains read-only and volatile by default.
+**Validation status:** the Ubuntu migration has offline configuration/syntax
+checks. A complete ISO build and BIOS/UEFI VM boots are still required before
+calling it release-ready. Existing GitHub releases may contain the older Debian
+image; do not assume they include these changes.
 
-## What the live image contains
+## Architecture
 
 | Layer | Component |
 | --- | --- |
-| Boot | GRUB (BIOS **and** UEFI via `grub-mkrescue`), `live-boot` + `live-config` |
-| Base | Debian minimal (`debootstrap --variant=minbase`, `bookworm`) |
-| Kernel | NOVA-branded build of the Debian `linux-source-6.1` tree (`uname -r` ends in `-nova-os`); `NOVA_CUSTOM_KERNEL=0` keeps the stock `linux-image-amd64` |
-| Init | systemd, default target `multi-user.target` |
-| Display | X.Org + Openbox; `getty@tty1` autologin of unprivileged user `nova` (no display manager, no password prompt) |
-| Web engine | Chromium in `--kiosk` mode on `http://127.0.0.1:8080/?kiosk=1` |
-| App assets | NOVA production build served by nginx on loopback (never exposed to the network) |
-| Local shell | `nova-agent` (python3, loopback-only) + nginx `/__agent/` proxy — powers the NOVA Terminal's **local bash** mode |
-| Hardware | NetworkManager (wired/Wi-Fi), PipeWire + WirePlumber audio |
-| Installer | `nova-install` (whiptail TUI), GRUB entry "NOVA OS — Install to disk" |
+| Base | Ubuntu 24.04 LTS, `debootstrap --variant=minbase`, signed Ubuntu archive |
+| APT | `noble`, `noble-updates`, `noble-security`; main/restricted/universe/multiverse |
+| Kernel/drivers | Ubuntu `linux-generic` + `linux-firmware`; no custom kernel rebuild |
+| Live boot | GRUB BIOS + UEFI, `live-boot`, `live-config`, squashfs + volatile overlay |
+| Init | systemd; tty1 autologin for locked, unprivileged user `nova` |
+| Display | X.Org + Openbox; Firefox kiosk restarts after exit |
+| Browser | Mozilla's signed native Firefox `.deb`; no Snap bootstrap required |
+| Desktop | NOVA production assets at `/opt/nova`, nginx on `127.0.0.1:8080` |
+| Networking | NetworkManager + systemd-resolved |
+| Audio | PipeWire + WirePlumber |
+| Integration | Local Python system agent (`/__agent/`) + unprivileged graphical-session Flatpak bridge (`/__native/`) |
+| Personal files | `nova-files.service` on loopback (`/__files/`), six fixed personal folders; no sudo |
+| Native apps | Curated user-level Flathub installs/launches/removals in App Center → Linux Apps |
+| Installation | Existing `nova-install` destructive disk wizard (explicit opt-in) |
+| Identity | `/etc/os-release`: `ID=nova`, `ID_LIKE="ubuntu debian"`, Ubuntu codename `noble` |
 
-Boot flow: `GRUB → vmlinuz + initrd (live-boot, NOVA-branded kernel) → filesystem.squashfs → systemd →
-nginx → getty@tty1 autologin (nova) → .profile → xinit → Openbox → Chromium kiosk → NOVA desktop`.
+Boot flow: GRUB → Ubuntu kernel/initramfs → live squashfs → systemd → nginx →
+tty1 autologin → X/Openbox → Firefox kiosk → NOVA desktop (`?kiosk=1`).
+The upstream `/usr/lib/os-release` remains Ubuntu's. The app release version is
+stored separately at `/etc/nova-os-version`.
 
-If Chromium ever exits, the Openbox autostart relaunches it after two seconds; if X itself exits, `getty@tty1` logs in again and `.profile` restarts it. The image contains no password prompt anywhere.
+### Why Firefox rather than Chromium?
 
-`?kiosk=1` tells NOVA to skip the first-run welcome and go straight to the desktop.
-The `nova` account has no password and no sudo rights.
+Ubuntu's Chromium and Firefox archive packages are Snap transitions. Installing
+them into a debootstrap chroot does not produce a ready-to-run kiosk browser.
+This image instead configures `https://packages.mozilla.org/apt`, verifies the
+signing key against fingerprint
+`35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3`, scopes trust with `signed-by`, and pins
+`firefox*` to that origin. Browser updates use APT, not Firefox self-update.
+No Debian repository, unsigned browser download, or `--no-sandbox` is used.
+A scoped AppArmor profile allows Firefox's sandbox user namespaces on Noble
+without disabling Ubuntu's system-wide restriction. That profile needs VM testing.
+Browser-specific features (for example, native directory picker APIs) may differ
+from Chromium; NOVA's virtual files and supported browser fallbacks still apply.
 
-## Build the ISO
+## Build
 
-### Option A — GitHub Actions (recommended)
+### GitHub Actions
 
-The workflow `.github/workflows/build-live-iso.yml` builds and publishes the ISO on
-GitHub's runners, which have full network access:
+Run **Actions → Build NOVA OS Live ISO → Run workflow** on the branch containing
+this migration. Tags matching `nova-os-v*` also build and publish release assets.
+The workflow uses an Ubuntu 24.04 runner and runs web tests and offline image
+configuration checks before building. ISO failures and full build logs are saved.
+Changes must be pushed before a remote runner can see them.
 
-1. Push a tag such as `nova-os-v1.0.0`, **or** run the workflow manually
-   (**Actions → Build NOVA OS Live ISO → Run workflow**).
-2. The ISO and its SHA-256 checksum are uploaded as a workflow artifact and, for
-   tags, attached to a GitHub Release named `NOVA OS Live <tag>`.
+Artifacts:
 
-### Option B — Debian/Ubuntu host
+- `nova-os-live.iso`: BIOS/UEFI live image
+- `nova-os-live.iso.sha256`: checksum
+- `nova-os-live.iso.manifest`: installed package versions
+- Tagged releases also include `nova-app-<tag>.tar.gz` and its checksum for the
+  existing interface updater. These bundles do **not** migrate the Linux base.
+
+### Local Ubuntu 24.04 x86_64 host/VM
+
+Use a real Ubuntu VM/host with root, mount/chroot permissions, Node.js 22.12+,
+several GB of RAM, and at least **20 GB free build space**. Normal unprivileged
+containers are not supported. Internet access to Ubuntu archives and Mozilla's
+APT repository is necessary (this project's restricted coding sandbox cannot
+perform that full build).
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
-    grub-pc-bin grub-efi-amd64-bin
-
-# NOVA's dist/ is built automatically if missing (needs Node.js >= 22).
-sudo bootable/build-iso.sh
+sudo apt-get install -y debootstrap ubuntu-keyring ca-certificates \
+  squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin
+npm ci
+npm run build
+bash bootable/tests/test-image-config.sh
+sudo SKIP_NOVA_BUILD=1 bash bootable/build-iso.sh
 ```
 
-Output: `out/nova-os-live.iso` and `out/nova-os-live.iso.sha256`.
+Output defaults to `out/nova-os-live.iso`. `dist/` is built automatically only
+when missing; explicitly run `npm run build` when you need fresh interface code.
+Scratch files are retained for diagnostics in a fresh `/tmp/nova-iso-build.*`
+directory. A supplied `WORK_DIR` must be empty; it is never recursively deleted
+by the builder. After a failure, ensure no mounts remain before removing scratch
+files yourself.
 
-Environment overrides: `WORK_DIR` (scratch dir, default `/tmp/nova-iso-build`),
-`OUTPUT`, `DEBIAN_SUITE`, `DEBIAN_MIRROR`, `SKIP_NOVA_BUILD=1` (reuse an existing
-`dist/`).
+| Override | Default |
+| --- | --- |
+| `UBUNTU_SUITE` | `noble` (the only supported suite) |
+| `UBUNTU_MIRROR` | `https://archive.ubuntu.com/ubuntu` |
+| `UBUNTU_SECURITY_MIRROR` | `https://security.ubuntu.com/ubuntu` |
+| `UBUNTU_KEYRING` | `/usr/share/keyrings/ubuntu-archive-keyring.gpg` on host |
+| `WORK_DIR` | Newly created empty temporary directory |
+| `OUTPUT` | `<repo>/out/nova-os-live.iso` |
+| `REPO_ROOT` | Parent of `bootable/` (works from other working directories) |
+| `SKIP_NOVA_BUILD=1` | Reuse existing `dist/` |
 
-> A 32-bit or ARM image is not supported; x86_64 only for now.
-> Building inside Docker requires `--privileged` for debootstrap's mounts — a normal
-> Debian/Ubuntu VM is the well-trodden path.
+Old `DEBIAN_SUITE`/`DEBIAN_MIRROR` settings are rejected. The old Debian custom
+kernel builder was removed; `NOVA_CUSTOM_KERNEL=1` is also rejected. The Ubuntu
+kernel keeps its upstream version and receives normal Ubuntu package updates.
+A custom OS does not require a forked kernel.
 
-## Flash it to a USB stick
+## Flash and boot
 
-**Verify the checksum first.**
+Verify before flashing:
 
 ```bash
 sha256sum -c nova-os-live.iso.sha256
 ```
 
-**Linux / macOS (`dd`)** — replace `/dev/sdX` with your stick (check `lsblk`):
+Use Rufus **DD image** mode or balenaEtcher, or on Linux:
 
 ```bash
+# DANGER: replace /dev/sdX with the verified USB device, not an internal disk.
 sudo dd if=nova-os-live.iso of=/dev/sdX bs=4M status=progress oflag=sync
 sync
 ```
 
-**Windows** — use [Rufus](https://rufus.ie/) or [balenaEtcher](https://etcher.balena.io/).
-In Rufus choose **DD image** mode when asked.
+Boot the USB from the firmware menu. **Disable Secure Boot**: the complete boot
+chain is not signed, even though the stock Ubuntu kernel package is signed.
+GRUB offers normal live boot, safe graphics (`nomodeset`), persistent session,
+and explicit install-to-disk mode. Normal live use does not run the installer or
+intentionally mount internal data volumes. It is not a forensic write blocker.
 
-**Any OS** — balenaEtcher: select the ISO → select the USB → Flash.
+## Install to disk — destructive
 
-## Boot it
+Back up first. Prefer a disposable VM with a blank **16 GB or larger** disk.
+Select **NOVA OS — Install to disk (ERASES THE TARGET DISK)**. The wizard selects
+a disk, asks for confirmation, and requires typing `ERASE`. It partitions for
+UEFI (ESP + ext4) or legacy BIOS, copies the live rootfs (including `/boot`), and
+installs GRUB. **All data on the selected disk is lost.** Remove the ISO/USB after
+installation. The installed system removes the installer's sudo rule.
 
-1. Plug the USB stick into the target machine.
-2. Enter the firmware boot menu (usually `F12`, `F11`, `F8`, `Esc`, or `F2` at power-on)
-   and pick the USB device. UEFI and legacy BIOS both work.
-3. **Secure Boot:** the image is not signed, so Secure Boot must be disabled in the
-   firmware (or the machine must in "Setup Mode") to boot it.
-4. Select **NOVA OS Live** in the GRUB menu. NOVA appears fullscreen in a few seconds.
+The installed system now provisions a separate password-protected sudo
+administrator; the daily `nova` user stays non-admin. There is no general-purpose
+package-management UI. App Center offers selected **user-level Flatpak** apps,
+not arbitrary system packages. The interface updater uses its dedicated
+fixed-action service; power/Wi-Fi use normal logind/NetworkManager authorization
+from an unprivileged local-session bridge. No passwordless sudo rules are kept
+for those helpers. The installer's sole live-mode rule is removed on install.
+Validate login, policy and service paths in a VM rather than assuming success.
 
-Menu entries: default boot, *persistent session* (see below), and *safe graphics*
-(`nomodeset`, for GPUs that struggle with kernel modesetting).
+## Persistence and migration
 
-### VirtualBox
+Default live sessions are volatile. To persist NOVA data, create an ext4
+partition labeled `persistence` in unused USB space, place `persistence.conf`
+from `bootable/persistence/` at its root (`/home union`), and select the
+**persistent session** GRUB entry. Partitioning/formatting destroys data: use a
+disk utility and double-check the device. Persistence is not encrypted.
+Firefox's persistent kiosk profile is `/home/nova/.mozilla/nova`.
 
-Create a VM (type Linux, version Debian 12 64-bit), attach the ISO as the optical
-drive, and boot. Set **Graphics Controller = VMSVGA** with 128 MB of video memory, or
-switch to **safe graphics** if the screen stays black. 1024×768 or larger is fine; a
-1280×720+ virtual screen shows the full desktop.
+**From an older Debian/Chromium NOVA image:** export a NOVA backup from
+**Settings → Data**, build/download the Ubuntu image, test it, reinstall, and
+import that backup. Chromium IndexedDB/localStorage does not automatically
+transfer to Firefox. Do not reuse the old browser profile expecting that data
+to appear. A `nova-app-*.tar.gz` update only replaces `/opt/nova`: it cannot
+convert Debian into Ubuntu or switch the system browser/kernel.
 
+Settings → Updates retains the existing GitHub release interface updater.
+Its release checksum detects corrupted downloads, but is not an independent
+release signature. Kernel, Firefox, firmware, and Ubuntu package updates are
+**not automatic**: they require root maintenance outside this kiosk workflow or
+a rebuilt/retested ISO and reinstall. Catalog Flatpak apps now support manual and opt-in daily updates; the default is Off. Export data before maintenance. Ubuntu
+repositories being configured does not itself mean all packages auto-update.
 
+## Desktop power and Wi-Fi controls
 
-## Custom NOVA kernel (since v1.0.10)
+Quick Settings uses the unprivileged session-owned `nova-desktop-controls.py`
+bridge on loopback 8085, proxied at `/__desktop/`. It asks logind/NetworkManager
+for normal active-local-session permissions; it does not use root, Terminal
+sudo, forced power options, or custom polkit grants. Wi-Fi joins currently
+support open / WPA/WPA2 Personal networks, with volatile, non-autoconnecting
+profiles. Passwords are not saved for reboot. See [desktop-controls scope,
+security and runtime checklist](../docs/desktop-controls.md). Session policy,
+real Wi-Fi hardware and suspend/power transitions still need image validation.
 
-The image boots a **NOVA-branded kernel** built in CI from Debian's
-`linux-source-6.1` — the exact same source and the exact same driver config the
-stock `linux-image-6.1.0-*-amd64` package is built from, with one deliberate
-change: `CONFIG_LOCALVERSION="-nova-os"` (and `LOCALVERSION_AUTO` off). Only
-the version string changes, so hardware compatibility is identical to the
-stock Debian kernel. `uname -r` reports `6.1.0-x-nova-os`.
+## Installed login and administrator setup
 
-- Build happens inside the image chroot (`bootable/kernel/build-nova-kernel.sh`):
-  extract source → copy the stock `/boot/config-*-amd64` → `scripts/config` →
-  `make bindeb-pkg` → install the NOVA `.deb` → purge the stock kernel and all
-  build-only packages (initramfs-tools, kmod, rsync are explicitly kept).
-- **Secure Boot must stay disabled** — the NOVA kernel is not signed (same as
-  the rest of the appliance's unsigned boot chain).
-- The build roughly doubles ISO build time (~30–60 min on GitHub-hosted runners).
-- Fallback: build with `NOVA_CUSTOM_KERNEL=0 bootable/build-iso.sh` to get the
-  stock Debian kernel instead (useful if the custom build breaks).
-- Rolling back: the NOVA kernel replaces `/boot/vmlinuz-*-amd64`; if you need
-  the stock image, rebuild from the previous tag or set the env var above.
+The live demo still autologins. The installer now collects a daily `nova`
+passphrase and separate sudo-admin credentials before the final erase
+confirmation. Installed tty1 autologin is disabled; sign in as `nova` to start
+X/Firefox. Administration uses a separate console and password-authenticated
+sudo, never the restricted web Terminal. No default passwords or graphical
+password-reset API are added. See [account/security details and unresolved
+daily-use blockers](../docs/daily-use-readiness.md). Actual PAM/getty/X boot
+validation is still pending; do not install over a primary OS yet.
 
-## Install NOVA OS to a disk
+## Interface Update Manager
 
-The live ISO is an appliance, but it can also be **installed like a normal OS**:
+Settings → Updates uses `nova-update.service` on loopback 8084 through
+`/__update/`. It no longer attempts sudo from the NoNewPrivileges Terminal
+agent or runs downloads inside a 15-second shell request. Only the interface
+bundle is updated; Ubuntu packages/system services are separate. Protocol v2
+requires pinned-key RSA signed manifests. Journalled recovery runs before nginx;
+unknown state prevents serving a potentially inconsistent desktop. **No production
+trust key has been provisioned yet**; see [key setup and recovery](../docs/signed-updates-recovery.md). See
+[architecture, deployment requirements, and diagnostics](../docs/interface-updates.md).
+Existing images need the new service/proxy/CLI provisioned before this UI works;
+a frontend-only update cannot install them. ISO/VM runtime validation is pending.
 
-1. Boot the ISO (USB or VM) and pick **NOVA OS — Install to disk (ERASES THE TARGET DISK)** in the GRUB menu.
-2. A fullscreen terminal wizard (`whiptail`) opens: choose the target disk, confirm **twice** (the second check requires typing `ERASE`).
-3. The wizard partitions the disk (UEFI: 512 MB FAT32 ESP + ext4; BIOS: MS-DOS + ext4, or GPT + 1 MiB BIOS-boot partition on disks > 2 TB), copies the live system with `rsync`, writes `/etc/fstab` and a GRUB config, runs `grub-install`, and offers to reboot.
-4. On the installed disk, the escape hatch is removed: `/etc/sudoers.d/nova-install` is deleted, so the installed system has **no sudo for anyone**. It boots straight into NOVA (tty1 autologin → X → Chromium kiosk).
+## Real personal files
 
-> **This destroys everything on the target disk.** The wizard double-confirms and asks you to type `ERASE`. Double-check which disk you pick in step 2.
->
-> Prefer VirtualBox for a dry run before real hardware. In VirtualBox: enable **EFI** in the VM settings to exercise the UEFI path, or leave it off for the BIOS path.
+Files → **On this device** uses the new `nova-files.service`, available in Firefox
+without Chromium directory APIs. Six personal folders are created at build time
+and bound into the service's private Home namespace. The UI requires explicit
+access and supports real file/folder creation, rename, uploads/downloads,
+version-checked text saves, and separate per-root NOVA Disk Trash/Restore.
+No root/sudo rule, browser profile access, USB mounting, or arbitrary filesystem
+path is added. See [real Files architecture and limitations](../docs/real-files.md).
+These files and Trash are **not** included in NOVA's browser-data JSON backup.
 
-After installation, updates are **not** automatic. To update an installed NOVA OS, rebuild or download the latest `nova-os-live.iso` and reinstall (your in-browser NOVA data lives in the browser profile; export a backup from **Settings → Data** before reinstalling).
+Image build/boot validation remains deferred, including systemd namespace,
+Firefox downloads, permissions, and persistence. The new service is not installed
+by a NOVA interface-only app-bundle update on an older image.
 
+## Native Linux apps — first iteration
 
-## Update an installed NOVA OS (Windows-Update style)
+See [native Linux app architecture](../docs/native-linux-apps.md) for the curated
+Flatpak catalog, confirmations, async jobs, opt-in daily app updates, session/portal setup, origin checks,
+data retention, and test plan. The new path avoids the system agent's sudo and
+`NoNewPrivileges` limitations by using a separate **unprivileged graphical-session
+bridge**, not by weakening the existing system service. Native apps are independent
+Openbox windows (Alt+Tab); NOVA's dock/Task Manager do not manage them yet.
 
-Since v2.0, the image ships a system updater. No reinstall is needed for NOVA web app changes:
+Offline backend tests: `python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v`.
+ISO building/VM boots are deferred at the user's request; actual Flatpak downloads,
+app updates/scheduling, portal dialogs, native window stacking, and persistence still need session tests.
 
-1. Tag a release (`nova-os-v*`). The workflow builds the ISO **and** publishes
-   `nova-app-<tag>.tar.gz` (the NOVA web bundle) plus its `.sha256` alongside the ISO.
-2. On the installed system, open **Settings → Updates** (or run `sudo nova-update --check` / `sudo nova-update --apply` in the Terminal).
-3. The updater compares your baked version marker (`/etc/nova-os-version`) to the latest GitHub release, downloads over HTTPS, verifies the SHA-256, atomically swaps `/opt/nova`, keeps one rollback copy at `/opt/nova.previous`, reloads nginx, and refreshes the version marker. Your files, notes, and settings live in the browser profile and are never touched.
-4. A live USB without a persistence partition loses the update on reboot; systems installed to a disk keep it forever.
+## Acceptance checks before release
 
-Every release ships **both** assets: `nova-os-live.iso` (fresh installs) and `nova-app-<tag>.tar.gz` (in-place updates). Updates are verified by the SHA-256 published next to the bundle in the same release; the update script runs as root via a single NOPASSWD sudoers exception (`/etc/sudoers.d/nova-update`) that persists on installed systems — unlike the installer escape, which is deleted.
+Offline: `bash bootable/tests/test-image-config.sh` validates config rendering,
+unsupported inputs, shell/Python syntax, browser policies, and key boot/install
+invariants. It does not execute APT, build a kernel, or emulate firmware.
 
-What updates do **not** touch: kernel, bootloader, Debian packages. For those, use `apt-get update && apt-get -y upgrade` as a root user (this may change the image's kiosk configuration — snapshot first), or reinstall from the newest ISO.
+After a successful full build, test both legacy BIOS and UEFI (Secure Boot off)
+in VirtualBox/QEMU using a disposable disk. For VirtualBox choose **Ubuntu
+(64-bit)**, VMSVGA, 128 MB video, 4 GB RAM, and a 1280×720+ display.
 
-If a release predates the bundle assets (≤ v1.0.8), in-place update is not possible and the panel will tell you to reinstall.
+- Live and safe-graphics entries reach the desktop with no login/first-run prompt.
+- `cat /etc/os-release` shows NOVA + Ubuntu Noble; `uname -r` ends in `-generic`.
+- `apt-cache policy linux-generic firefox` shows Ubuntu/Mozilla origins, not Debian
+  and not a Snap transition package.
+- Firefox sandbox/AppArmor loads; `journalctl -b` has no blocking browser denials.
+- Wired networking, DNS, Wi-Fi join, audio, local Terminal, and power controls work.
+- Files/notes persist after persistent-session reboot, but not normal live reboot.
+- Explicit disk installation boots without the ISO in both BIOS and UEFI modes.
+- Notes/settings survive reboot on the installed disk; import/export works.
+- Interface update/check and rollback work without replacing the OS base.
+- nginx/agent listen on loopback only; no host build DNS, machine ID, or random
+  seed was baked in. Release only after these checks pass.
 
-## Optional: persistent NOVA data
-
-By default everything is volatile — a reboot wipes notes, virtual files, and settings.
-To keep them, add a second partition on the USB stick labeled `persistence`:
-
-```bash
-# USB at /dev/sdX, first partition is the ISO (do not touch it):
-sudo parted /dev/sdX -- mkpart primary ext4 -1 -1s 2>/dev/null || true   # if there is free space
-# or repartition manually in gparted/fdisk: create a new ext4 partition after the ISO one
-sudo mkfs.ext4 -L persistence /dev/sdX2
-sudo mount /dev/sdX2 /mnt
-sudo cp bootable/persistence/persistence.conf /mnt/persistence.conf   # contains: /home union
-sudo umount /mnt
-```
-
-Then boot the **NOVA OS Live (persistent session)** GRUB entry. Your Chromium profile
-and NOVA IndexedDB/localStorage live under `/home`, which is union-mounted on top of
-the live filesystem. Everything else stays pristine and read-only.
-
-Persistence is **not encrypted**. Use a LUKS-encrypted partition only if you know what
-you are doing; treat the stick like any unencrypted personal drive — NOVA backups
-(`Settings → Data → Export backup`) are still the recommended way to preserve data.
-
-## Security notes
-
-- The only user is the locked, sudo-less `nova`; tty1 autologin is the only login path and it goes straight into X.
-- The NOVA Terminal offers a **local bash** mode on this image only, via `nova-agent` (python3, `127.0.0.1:8081`, proxied same-origin under `/__agent/`). It executes commands as the unprivileged `nova` user and is absent from public web deployments — there the Terminal stays a sandboxed interpreter.
-- The installed system keeps exactly one NOPASSWD sudo path: `nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-update` (Windows-Update-style root-owned updater, SHA-256 verified). The disk installer's escape (`/etc/sudoers.d/nova-install`) is deleted on install. Temporary passwordless sudo elsewhere does not exist.
-- nginx listens on `127.0.0.1:8080` only; nothing is reachable from the network.
-- Chromium runs with default sandboxing (`chromium-sandbox` is installed) as an
-  unprivileged user.
-- NOVA inside the image has the same security model as on the web: no `eval`,
-  whitelisted Terminal commands, validated imports, no access to the host disk.
-- The image does not write to the internal disk and contains no code that could.
-- Live sessions are inherently unaudited runtime state; for sensitive work, export a
-  NOVA backup and use the normal web build.
-
-## Troubleshooting
-
-| Symptom | Fix |
-| --- | --- |
-| Black screen / garbled graphics | Boot the **safe graphics** GRUB entry (`nomodeset`). |
-| "Secure Boot violation" | Disable Secure Boot in firmware; the ISO is unsigned. |
-| Password prompt at boot | You are booting an old image (≤ v1.0.4 used LightDM). Download v1.0.5+ from the releases page. |
-| Black screen / X fails | Boot the **safe graphics** GRUB entry (`nomodeset`); xinit output is in `/home/nova/xinit.log`. |
-| NOVA page not loading | Wait 10–20 s — nginx may still be starting; Chromium reopens automatically. nginx error text, if any, is in the journal (`journalctl -u nginx`). |
-| Changes lost after reboot | You used the default entry. Use the persistent entry and a `persistence` partition. |
-| Wi-Fi does not connect | Wired Ethernet works out of the box via NetworkManager. Wi-Fi needs a connection profile; create one on an installed system with `nmtui` (was excluded from the kiosk UI by design). |
-| Installer stopped mid-copy | The disk is left unbootable; rerun the installer and pick the disk again, or restore your previous OS from your backup. |
-| Installed system asks for a disk/partition | Should never happen with default GRUB entries; pick "NOVA OS". "NOVA OS (safe graphics)" adds `nomodeset`. |
-| Update fails with checksum mismatch | Nothing was changed. Check the network, then retry; if it persists, reinstall from the newest ISO. |
-| I want to roll back an update | Boot is unaffected (kernel unchanged). As root: `mv /opt/nova /opt/nova.bad && mv /opt/nova.previous /opt/nova && systemctl restart nginx`. |
-
-## Honest limitations
-
-- This is a focused appliance: NOVA + NOVA Office only. There is no user-facing
-  package manager on an installed system, and no automatic update mechanism.
-- x86_64 only. GPU acceleration depends on the live X.Org stack.
-- External websites in NOVA Browser still require a reachable network; the live image
-  does not bundle one.
-- The squashfs is signed by nobody; always verify the SHA-256 you downloaded.
+Troubleshooting: X logs are in `/home/nova/xinit.log`, browser logs in
+`/home/nova/firefox.log`, and service logs via `journalctl -u nginx` /
+`journalctl -u nova-agent`. A signing-key mismatch must stop the build; verify a
+legitimate Mozilla key rotation before updating the pinned fingerprint. Do not
+work around it by disabling signature checks or the browser sandbox.

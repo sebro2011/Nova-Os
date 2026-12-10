@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""nmcli wrapper that speaks JSON, for the NOVA OS image's Quick Settings.
+"""Legacy read-only nmcli JSON wrapper. Quick Settings uses the DBus bridge.
 
 Usage:
   nova-wifi status            -> {"nmAvailable": bool, "connected": bool, "ssid": str|None}
   nova-wifi list              -> {"nmAvailable": bool, "networks": [{inUse, ssid, signal, security}]}
-  nova-wifi connect SSID [PASSWORD]
-                              -> {"ok": true} | {"ok": false, "error": str}
+  nova-wifi connect ...      -> explicit migration error; never executes a join
 
-Reading networks works as the unprivileged nova user; connecting needs the
-single NOPASSWD sudoers exception (nova-system). Passwords reach nmcli as a
-single argv element — never through a shell.
+Reading networks works as the unprivileged nova user; connecting uses the
+session-owned DBus bridge instead. This legacy CLI only supports status/list;
+connect returns an explicit migration error and never passes secrets to nmcli.
 """
 
 import json
@@ -93,18 +92,10 @@ def cmd_list():
 
 
 def cmd_connect(ssid, password):
-    if not ssid:
-        print(json.dumps({"ok": False, "error": "missing SSID"}))
-        return 64
-    args = ["nmcli", "device", "wifi", "connect", ssid]
-    if password:
-        args += ["password", password]
-    code, out, err = sh(args)
-    if code == 0:
-        print(json.dumps({"ok": True}))
-        return 0
-    print(json.dumps({"ok": False, "error": (err or out or "nmcli refused the connection").strip()[:512]}))
-    return 1
+    # Legacy argv-password entry point is deliberately disabled. New callers
+    # must use the unprivileged session bridge; do not put secrets in argv.
+    print(json.dumps({"ok": False, "error": "Use NOVA desktop controls for Wi-Fi joins. Legacy password arguments are not accepted."}))
+    return 64
 
 
 def main():

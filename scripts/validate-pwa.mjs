@@ -22,6 +22,10 @@ assert.match(worker, /SKIP_WAITING/);
 assert.match(worker, /request\.mode === 'navigate'/);
 assert.match(worker, /url\.origin !== self\.location\.origin/);
 assert.doesNotMatch(worker, /indexedDB|localStorage/);
+for (const prefix of ['/__files/', '/__native/', '/__agent/', '/__update/', '/__desktop/']) {
+  assert.ok(worker.includes(`'${prefix}'`), `Private endpoint ${prefix} must be excluded from caches`);
+}
+assert.ok(worker.indexOf("url.pathname.startsWith(prefix)") < worker.indexOf("request.mode === 'navigate'"), 'Private APIs must bypass navigation fallback too');
 // Cache names must be versioned so an updated worker never inherits stale caches,
 // and every manifest/HTML-referenced public asset must be part of the shell list.
 assert.match(worker, /const CACHE_VERSION = 'v\d+'/);
