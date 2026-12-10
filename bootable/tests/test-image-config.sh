@@ -128,6 +128,10 @@ assert builder.index('--validate-keys') < builder.index('overlay_copy\n')
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
 assert '.manifest.json.sig' in workflow
+assert "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')" in workflow
+assert 'ref: ${{ inputs.source_ref || github.ref }}' in workflow
+assert 'Release/source commit mismatch; refusing upload' in workflow
+assert 'gh release upload "$RELEASE_TAG"' in workflow
 updater = (root / 'bootable/rootfs/usr/local/sbin/nova-update').read_text()
 assert 'verify_signature(manifest_path, signature_path)' in updater
 assert "'apiVersion': 2" in (root / 'bootable/rootfs/usr/local/sbin/nova-update-service.py').read_text()

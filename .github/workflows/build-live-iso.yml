@@ -13,6 +13,17 @@ name: Build NOVA OS Live ISO
 
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Source tag/commit to build (empty uses selected workflow ref)'
+        required: false
+        default: ''
+        type: string
+      upload_release:
+        description: 'Existing release tag to receive ISO assets only (must match checked-out source commit)'
+        required: false
+        default: ''
+        type: string
   push:
     tags:
       - 'nova-os-v*'
@@ -26,6 +37,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
@@ -47,7 +60,7 @@ jobs:
         run: npm run build
 
       - name: Package NOVA app bundle for in-place updates (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         run: |
           set -e
           mkdir -p out
@@ -57,7 +70,7 @@ jobs:
           ls -la out/
 
       - name: Sign and verify release manifest against pinned image public keys
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           NOVA_UPDATE_SIGNING_KEY: ${{ secrets.NOVA_UPDATE_SIGNING_KEY }}
         run: |
@@ -105,7 +118,21 @@ jobs:
           retention-days: 14
 
       - name: Attach ISO to a GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json.sig" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+
+      - name: Attach manual ISO build to an existing matching release
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_release != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.upload_release }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { echo 'Invalid release tag' >&2; exit 1; }
+          EXPECTED_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq .sha)"
+          [[ "$EXPECTED_SHA" == "$(git rev-parse HEAD)" ]] || { echo 'Release/source commit mismatch; refusing upload' >&2; exit 1; }
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          # No --clobber: never silently replace an existing ISO/checksum.
+          gh release upload "$RELEASE_TAG" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest --repo "$GITHUB_REPOSITORY"
