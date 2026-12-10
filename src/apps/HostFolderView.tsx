@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   ArrowLeft, ChevronRight, Download, File, FilePlus2, FileText, Folder, FolderOpen, FolderPlus,
   HardDrive, Info, RotateCw, Search, ShieldCheck, Trash2, Upload, X, Files,
@@ -31,7 +31,8 @@ interface EditorState {
  * System Access API. Never available unless the browser supports the API and
  * the user explicitly granted a folder; everything else hides the feature.
  */
-export default function HostFolderView({ onExit }: { onExit: () => void }) {
+export interface HostFolderHandle { canLeave: () => boolean }
+const HostFolderView = forwardRef<HostFolderHandle, { onExit: () => void }>(function HostFolderView({ onExit }, ref) {
   const { notify } = useNotifications();
   const isPhone = usePhoneLayout();
   const [view, setView] = useState<HostView>('loading');
@@ -53,10 +54,11 @@ export default function HostFolderView({ onExit }: { onExit: () => void }) {
   const supported = isHostFolderSupported();
   const currentDir = stack[stack.length - 1]?.handle ?? null;
   const editorDirty = Boolean(editor && editor.content !== editor.original);
+  const canLeave = useCallback(() => !editorDirty || window.confirm('Discard unsaved changes to this real file?'), [editorDirty]);
+  useImperativeHandle(ref, () => ({ canLeave }), [canLeave]);
   const exit = useCallback(() => {
-    if (editorDirty && !window.confirm('Discard unsaved changes to this real file?')) return;
-    onExit();
-  }, [editorDirty, onExit]);
+    if (canLeave()) onExit();
+  }, [canLeave, onExit]);
 
   const persistHandle = useCallback(async (handle: FileSystemDirectoryHandle) => {
     try {
@@ -434,4 +436,5 @@ export default function HostFolderView({ onExit }: { onExit: () => void }) {
       {dialog && <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/40 p-5" onClick={() => setDialog(null)}><form ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={dialog.mode === 'new-folder' ? 'Create a folder on disk' : 'Create a text file on disk'} className="glass-panel w-full max-w-sm p-5" onClick={(event) => event.stopPropagation()} onSubmit={(event) => { event.preventDefault(); void submitDialog(); }}><h3 className="text-sm font-semibold">{dialog.mode === 'new-folder' ? 'New folder on disk' : 'New text file on disk'}</h3><p className="mt-1.5 text-[11px] text-muted">Created in the connected folder, right now, on your computer.</p><input className="nova-input mt-4" value={dialog.name} onChange={(event) => setDialog({ ...dialog, name: event.target.value })} maxLength={80} autoFocus onFocus={(event) => event.target.select()} aria-label="Item name" /><div className="mt-5 flex justify-end gap-2"><button type="button" className="nova-button nova-button-secondary" onClick={() => setDialog(null)}>Cancel</button><button type="submit" className="nova-button" disabled={busy}>{busy ? 'Working…' : 'Create'}</button></div></form></div>}
     </div>
   );
-}
+});
+export default HostFolderView;

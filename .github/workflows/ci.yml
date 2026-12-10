@@ -23,6 +23,10 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Validate Ubuntu image configuration
+        run: |
+          bash bootable/tests/test-image-config.sh
+          python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
       - name: Type-check
         run: npm run typecheck
       - name: Lint

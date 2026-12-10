@@ -1,0 +1,27 @@
+[Unit]
+Description=NOVA fixed-action interface update service (loopback only)
+After=network.target nova-update-recovery.service
+Requires=nova-update-recovery.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/nova-update-service.py
+Restart=on-failure
+RestartSec=2
+UMask=0022
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt /etc/nova
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

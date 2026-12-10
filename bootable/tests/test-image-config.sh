@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Unprivileged, offline regression checks. These do NOT substitute for VM boots.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/bootable/lib/ubuntu-config.sh"
+unset UBUNTU_SUITE UBUNTU_MIRROR UBUNTU_SECURITY_MIRROR
+nova_ubuntu_config
+[[ "$UBUNTU_SUITE" == noble ]]
+SOURCES="$(nova_ubuntu_sources)"
+grep -q 'https://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' <<< "$SOURCES"
+grep -q 'noble-updates' <<< "$SOURCES"
+grep -q 'https://security.ubuntu.com/ubuntu noble-security' <<< "$SOURCES"
+! grep -q 'deb.debian.org' <<< "$SOURCES"
+if (UBUNTU_SUITE=bookworm nova_ubuntu_config 2>/dev/null); then
+    echo 'FAIL: accepted an unsupported suite' >&2; exit 1
+fi
+if (UBUNTU_MIRROR=$'https://example.org/ubuntu\ndeb injected' nova_ubuntu_config 2>/dev/null); then
+    echo 'FAIL: accepted a malformed mirror' >&2; exit 1
+fi
+CUSTOM="$(UBUNTU_MIRROR=https://mirror.example.org/ubuntu; nova_ubuntu_config; nova_ubuntu_sources)"
+grep -q 'https://mirror.example.org/ubuntu noble-updates' <<< "$CUSTOM"
+# Check that os-release is valid shell syntax and retains upstream compatibility.
+(nova_os_release | bash -n)
+(eval "$(nova_os_release)"; [[ "$ID" == nova && "$ID_LIKE" == 'ubuntu debian' && "$UBUNTU_CODENAME" == noble ]])
+bash -n "$ROOT/bootable/build-iso.sh" "$ROOT/bootable/lib/ubuntu-config.sh" "$ROOT/bootable/rootfs/usr/local/sbin/nova-install"
+sh -n "$ROOT/bootable/rootfs/etc/xdg/openbox/autostart"
+python3 - "$ROOT" <<'PY'
+import ast
+import json
+from pathlib import Path
+import subprocess
+import sys
+root = Path(sys.argv[1])
+builder = (root / 'bootable/build-iso.sh').read_text()
+# The generated chroot script is quoted, so validate it independently as well.
+chroot = builder.split("<<'CHROOT'\n", 1)[1].split('\nCHROOT', 1)[0]
+subprocess.run(['bash', '-n'], input=chroot, text=True, check=True)
+assert 'linux-generic linux-firmware live-boot live-config' in chroot
+assert 'linux-image-amd64' not in chroot
+assert 'chromium chromium-sandbox' not in chroot
+assert '35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3' in chroot
+assert 'signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg' in chroot
+assert 'Pin-Priority: 1000' in chroot
+assert 'systemd-resolved.service' in chroot
+assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
+assert 'exec dbus-run-session -- openbox-session' in chroot
+assert 'test -x /usr/local/sbin/nova-native-apps.py' in chroot
+# Disk installation needs a copy of /boot INSIDE the squashfs, not only on the ISO.
+squashfs = next(line for line in builder.splitlines() if line.startswith('mksquashfs '))
+assert '-e boot' not in squashfs
+assert 'rm -rf "${WORK_DIR}"' not in builder
+assert 'nova_os_release > "${ROOTFS}/etc/os-release"' in builder
+installer = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
+assert '--exclude=/etc/resolv.conf' not in installer  # retain the runtime resolver symlink
+assert 'ln -s /run/systemd/resolve/stub-resolv.conf' in builder
+assert 'truncate -s 0 "${ROOTFS}/etc/machine-id"' in builder
+policies = json.loads((root / 'bootable/rootfs/usr/lib/firefox/distribution/policies.json').read_text())
+assert policies['policies']['DisableAppUpdate'] is True
+startup = (root / 'bootable/rootfs/etc/xdg/openbox/autostart').read_text()
+assert 'firefox --kiosk --no-remote --profile /home/nova/.mozilla/nova' in startup
+assert 'mkdir -p /home/nova/.mozilla/nova' in startup
+assert '--no-sandbox' not in startup
+assert '/usr/local/sbin/nova-native-apps.py' in startup
+catalog = json.loads((root / 'bootable/rootfs/usr/share/nova/native-apps.json').read_text())
+assert len(catalog) == 4 and len({app['id'] for app in catalog}) == 4
+assert all(app['id'].startswith('org.') for app in catalog)
+nginx = (root / 'bootable/rootfs/etc/nginx/sites-available/nova').read_text()
+assert 'location /__native/' in nginx and 'proxy_pass http://127.0.0.1:8082/' in nginx
+assert 'proxy_set_header Host $http_host;' in nginx
+assert 'NoNewPrivileges=true' in (root / 'bootable/rootfs/etc/systemd/system/nova-agent.service').read_text()
+# The native path adds no root/sudo permission and never invokes the shell agent.
+assert not any('flatpak' in path.read_text() for path in (root / 'bootable/rootfs/etc/sudoers.d').iterdir())
+assert 'execOnAgent' not in (root / 'src/lib/nativeApps.ts').read_text()
+bridge = (root / 'bootable/rootfs/usr/local/sbin/nova-native-apps.py').read_text()
+assert "self.settings = {'mode': 'off', 'lastAttemptAt': None}" in bridge
+assert 'AUTO_INTERVAL = 24 * 60 * 60' in bridge
+assert 'threading.Thread(target=server.manager.scheduler' in bridge
+assert "['update', '--user', '--app', '--noninteractive', '--assumeyes', item['ref']]" in bridge
+assert '--no-gpg-verify' not in bridge
+assert 'nova-files.service' in chroot and 'python3 -m py_compile /usr/local/sbin/nova-files.py' in chroot
+assert 'install -d -m 700 -o nova -g nova /home/nova/{Documents,Downloads,Desktop,Pictures,Music,Videos}' in chroot
+unit = (root / 'bootable/rootfs/etc/systemd/system/nova-files.service').read_text()
+assert 'User=nova' in unit and 'NoNewPrivileges=true' in unit and 'ProtectHome=tmpfs' in unit
+assert 'BindPaths=/home/nova/Documents' in unit and 'ProtectSystem=strict' in unit
+assert 'location /__files/' in nginx and 'proxy_pass http://127.0.0.1:8083/' in nginx
+assert 'client_max_body_size 26m' in nginx
+assert 'execOnAgent' not in (root / 'src/lib/diskFiles.ts').read_text()
+assert 'nova-update.service' in chroot
+assert 'python3 -m py_compile /usr/local/sbin/nova-update-service.py' in chroot
+assert 'location /__update/' in nginx and 'proxy_pass http://127.0.0.1:8084/' in nginx
+update_unit = (root / 'bootable/rootfs/etc/systemd/system/nova-update.service').read_text()
+assert 'NoNewPrivileges=true' in update_unit and 'User=root' in update_unit
+assert 'ReadWritePaths=/opt /etc/nova' in update_unit
+assert 'execOnAgent' not in (root / 'src/apps/UpdatesPanel.tsx').read_text()
+assert 'NOPASSWD:' not in (root / 'bootable/rootfs/etc/sudoers.d/nova-update').read_text()
+assert not any('nova-files' in path.read_text() for path in (root / 'bootable/rootfs/etc/sudoers.d').iterdir())
+# Daily-use hardening must not quietly restore web-shell sudo or autologin.
+agent = (root / 'bootable/rootfs/usr/local/sbin/nova-agent.py').read_text()
+assert 'X-Nova-Agent' in agent and 'Authorization' in agent and 'Origin' in agent
+assert 'capture_output=True' not in agent  # bounded incremental pipe capture
+assert 'proxy_set_header Host $host;' not in nginx
+assert "frame-ancestors 'none'" in nginx
+web_headers = json.loads((root / 'vercel.json').read_text())['headers'][-1]['headers']
+assert next(item['value'] for item in web_headers if item['key'] == 'X-Frame-Options') == 'DENY'
+assert 'nova-account-setup --collect' in installer
+assert installer.index('nova-account-setup --collect') < installer.index('parted -s "$DISK" mklabel')
+assert 'nova-account-setup --apply "$TARGET"' in installer
+assert 'python3 -m py_compile /usr/local/sbin/nova-account-setup' in chroot
+# Power/Wi-Fi must stay out of both root services and the shell-agent path.
+assert 'python3-dbus policykit-1' in chroot
+assert '/usr/local/sbin/nova-desktop-controls.py' in startup
+assert 'python3 -m py_compile /usr/local/sbin/nova-desktop-controls.py' in chroot
+assert 'location /__desktop/' in nginx and 'proxy_pass http://127.0.0.1:8085/' in nginx
+assert 'NOPASSWD:' not in (root / 'bootable/rootfs/etc/sudoers.d/nova-system').read_text()
+quick = (root / 'src/components/QuickSettings.tsx').read_text()
+assert 'execOnAgent' not in quick and 'sudo -n' not in quick
+controls = (root / 'bootable/rootfs/usr/local/sbin/nova-desktop-controls.py').read_text()
+assert 'subprocess' not in controls and 'AddAndActivateConnection2' in controls
+assert 'persist' in controls and "'volatile'" in controls
+assert 'NoNewPrivileges=true' in (root / 'bootable/rootfs/etc/systemd/system/nova-agent.service').read_text()
+assert 'nova-update-recovery.service' in chroot
+recovery = (root / 'bootable/rootfs/etc/systemd/system/nova-update-recovery.service').read_text()
+assert 'nova-update --recover' in recovery and 'Before=nginx.service' in recovery
+assert 'Requires=nova-update-recovery.service' in (root / 'bootable/rootfs/etc/systemd/system/nginx.service.d/nova-recovery.conf').read_text()
+assert 'ln -sfn /etc/nova/interface-version' in builder
+assert '--validate-keys' in builder
+assert builder.index('--validate-keys') < builder.index('overlay_copy\n')
+workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
+assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
+assert '.manifest.json.sig' in workflow
+updater = (root / 'bootable/rootfs/usr/local/sbin/nova-update').read_text()
+assert 'verify_signature(manifest_path, signature_path)' in updater
+assert "'apiVersion': 2" in (root / 'bootable/rootfs/usr/local/sbin/nova-update-service.py').read_text()
+for path in (root / 'bootable/rootfs/usr/local/sbin').iterdir():
+    if not path.is_file():
+        continue
+    if path.read_text().startswith('#!/usr/bin/env python') or path.name in ('nova-agent.py', 'nova-update', 'nova-power', 'nova-wifi', 'nova-account-setup'):
+        ast.parse(path.read_text(), filename=str(path))
+print('Ubuntu image configuration checks passed (ISO boot not tested).')
+PY

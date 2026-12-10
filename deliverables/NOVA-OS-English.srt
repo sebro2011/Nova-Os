@@ -1,0 +1,43 @@
+1
+00:00:00,800 --> 00:00:02,500
+Meet NOVA OS.
+
+2
+00:00:02,500 --> 00:00:05,900
+A new desktop vision, built on Ubuntu.
+
+3
+00:00:05,900 --> 00:00:08,100
+Step into a cosmic workspace.
+
+4
+00:00:08,100 --> 00:00:13,100
+Discover local-first tools for your ideas, documents, and everyday creativity.
+
+5
+00:00:13,100 --> 00:00:17,500
+Explore a growing collection of native Linux apps.
+
+6
+00:00:17,500 --> 00:00:19,200
+Designed for focus.
+
+7
+00:00:19,200 --> 00:00:21,000
+Created for possibility.
+
+8
+00:00:21,000 --> 00:00:23,700
+Your desktop. Your universe.
+
+9
+00:00:23,700 --> 00:00:25,100
+NOVA OS.
+
+10
+00:00:25,100 --> 00:00:27,700
+Beyond Earth. Beyond limits.
+
+11
+00:00:27,700 --> 00:00:30,700
+An independent project, currently in development.

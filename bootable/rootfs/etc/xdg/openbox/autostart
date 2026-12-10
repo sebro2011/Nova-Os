@@ -1,7 +1,7 @@
 #!/bin/sh
 # Openbox autostart for the NOVA live session.
 # A self-healing kiosk: wait (briefly) for the loopback NOVA server, then keep
-# Chromium running forever in kiosk mode. If Chromium ever exits, it is
+# Firefox running forever in kiosk mode. If Firefox ever exits, it is
 # restarted after two seconds. `?kiosk=1` makes NOVA skip the first-run welcome.
 
 NOVA_URL="http://127.0.0.1:8080/?kiosk=1"
@@ -24,20 +24,30 @@ while [ "$i" -lt 120 ]; do
     sleep 0.5
 done
 
+# The bridge needs the real graphical session (DISPLAY/DBus), not sudo or
+# the system agent's restricted service. Restart if it exits unexpectedly.
 (
     while true; do
-        chromium \
-            --kiosk \
-            --app="$NOVA_URL" \
-            --no-first-run \
-            --noerrdialogs \
-            --disable-session-crashed-bubble \
-            --disable-infobars \
-            --disable-translate \
-            --disable-features=TranslateUI \
-            --autoplay-policy=no-user-gesture-required \
-            --check-for-update-interval=31536000 \
-            >>/home/nova/chromium.log 2>&1
+        /usr/local/sbin/nova-native-apps.py >>/home/nova/native-apps.log 2>&1
+        sleep 2
+    done
+) &
+
+# logind/NetworkManager actions must originate from the real local login
+# session, never a system shell agent or a root/passwordless-sudo bridge.
+(
+    while true; do
+        /usr/local/sbin/nova-desktop-controls.py >>/home/nova/desktop-controls.log 2>&1
+        sleep 2
+    done
+) &
+
+mkdir -p /home/nova/.mozilla/nova
+
+(
+    while true; do
+        firefox --kiosk --no-remote --profile /home/nova/.mozilla/nova "$NOVA_URL" \
+            >>/home/nova/firefox.log 2>&1
         sleep 2
     done
 ) &

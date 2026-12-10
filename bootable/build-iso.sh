@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# Build nova-os-live.iso — a bootable Debian-based live image that starts NOVA
-# fullscreen (Chromium kiosk) with no user interaction required.
+# Build nova-os-live.iso — a bootable Ubuntu-based live image that starts NOVA
+# fullscreen (Firefox kiosk) with no user interaction required.
 #
-# Requirements (Debian or Ubuntu host):
+# Requirements (Ubuntu 24.04 host recommended):
 #   sudo apt-get update
 #   sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
-#       grub-pc-bin grub-efi-amd64-bin
+#       grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
 #   Node.js 22+ and npm (to produce the NOVA production build; skipped if dist/ exists)
 #
 # Run as root:
@@ -14,19 +14,22 @@
 #
 # Environment overrides:
 #   REPO_ROOT       repository root (default: parent of this script)
-#   WORK_DIR        build scratch directory (default: /tmp/nova-iso-build)
+#   WORK_DIR        empty build scratch directory (default: a fresh /tmp/nova-iso-build.XXXXXX)
 #   OUTPUT          ISO output path (default: <repo>/out/nova-os-live.iso)
-#   DEBIAN_SUITE    Debian suite (default: bookworm)
-#   DEBIAN_MIRROR   mirror used by debootstrap (default: http://deb.debian.org/debian)
+#   UBUNTU_SUITE    Ubuntu suite (supported: noble / 24.04 LTS)
+#   UBUNTU_MIRROR   Ubuntu archive mirror (default: https://archive.ubuntu.com/ubuntu)
+#   UBUNTU_SECURITY_MIRROR security pocket mirror
+#   UBUNTU_KEYRING  host Ubuntu archive keyring path
 #   SKIP_NOVA_BUILD=1  use the existing dist/ without rebuilding it
 
 set -euo pipefail
 
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-WORK_DIR="${WORK_DIR:-/tmp/nova-iso-build}"
+WORK_DIR="${WORK_DIR:-$(mktemp -d /tmp/nova-iso-build.XXXXXX)}"
 OUTPUT="${OUTPUT:-${REPO_ROOT}/out/nova-os-live.iso}"
-DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
-DEBIAN_MIRROR="${DEBIAN_MIRROR:-https://deb.debian.org/debian}"
+source "${REPO_ROOT}/bootable/lib/ubuntu-config.sh"
+nova_ubuntu_config
+UBUNTU_KEYRING="${UBUNTU_KEYRING:-/usr/share/keyrings/ubuntu-archive-keyring.gpg}"
 ARCH=amd64
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -35,8 +38,12 @@ die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 [[ ${EUID} -eq 0 ]] || die "run this script as root (e.g. sudo $0)"
 [[ $(uname -m) == "x86_64" ]] || die "this image is amd64-only for now"
 
-for tool in debootstrap mksquashfs xorriso grub-mkrescue; do
-	command -v "$tool" >/dev/null 2>&1 || die "missing '$tool' — install debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin"
+[[ -z "${DEBIAN_SUITE:-}${DEBIAN_MIRROR:-}" ]] || die "DEBIAN_* overrides are no longer supported; use UBUNTU_*"
+[[ "${NOVA_CUSTOM_KERNEL:-0}" == 0 ]] || die "NOVA now uses Ubuntu's maintained linux-generic kernel; remove NOVA_CUSTOM_KERNEL"
+[[ -r "$UBUNTU_KEYRING" ]] || die "Ubuntu archive keyring missing; install ubuntu-keyring"
+
+for tool in debootstrap mksquashfs xorriso grub-mkrescue mountpoint; do
+	command -v "$tool" >/dev/null 2>&1 || die "missing '$tool' — install debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates"
 done
 
 # ---------------------------------------------------------------- NOVA build
@@ -53,13 +60,20 @@ ISO_ROOT="${WORK_DIR}/iso"
 LIVE_DIR="${ISO_ROOT}/live"
 
 log "Preparing scratch directory ${WORK_DIR}"
-rm -rf "${WORK_DIR}"
+# Never delete a caller-supplied path. Refuse nonempty scratch directories.
+mkdir -p "${WORK_DIR}"
+[[ -z "$(find "${WORK_DIR}" -mindepth 1 -maxdepth 1 -print -quit)" ]] || die "WORK_DIR must be empty: ${WORK_DIR}"
 mkdir -p "${ROOTFS}" "${LIVE_DIR}" "$(dirname "${OUTPUT}")"
 
 # ------------------------------------------------------------- bootstrap
 echo "STAGE: debootstrap"
-log "debootstrap ${DEBIAN_SUITE} (${ARCH}) from ${DEBIAN_MIRROR} — this downloads ~200 MB"
-debootstrap --arch="${ARCH}" --variant=minbase "${DEBIAN_SUITE}" "${ROOTFS}" "${DEBIAN_MIRROR}"
+log "debootstrap ${UBUNTU_SUITE} (${ARCH}) from ${UBUNTU_MIRROR} — this downloads ~200 MB"
+debootstrap --arch="${ARCH}" --variant=minbase --components=main,restricted,universe,multiverse \
+    --keyring="${UBUNTU_KEYRING}" --include=ca-certificates,ubuntu-keyring "${UBUNTU_SUITE}" "${ROOTFS}" "${UBUNTU_MIRROR}"
+
+# Enable Ubuntu updates/security explicitly; debootstrap only configures the base pocket.
+rm -f "${ROOTFS}/etc/apt/sources.list.d/ubuntu.sources"
+nova_ubuntu_sources > "${ROOTFS}/etc/apt/sources.list"
 
 # chroot shares the host network namespace, but DNS only works inside it if
 # resolv.conf is present in the new system. Copy the host resolver (dereferencing
@@ -97,19 +111,27 @@ overlay_copy() {
 	# Copy bootable/rootfs/* over the freshly bootstrapped system.
 	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar -xf -)
 }
+# Read-only preflight: never copy a misplaced private/malformed key into an ISO.
+# Empty development trust is allowed, but signed release publishing fails closed.
+NOVA_UPDATE_KEY_DIR="${REPO_ROOT}/bootable/rootfs/usr/share/nova/update-keys" \
+    python3 -I "${REPO_ROOT}/bootable/rootfs/usr/local/sbin/nova-update" --validate-keys
 overlay_copy
 chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
-install -m 755 bootable/kernel/build-nova-kernel.sh "${ROOTFS}/usr/local/sbin/nova-kernel-build"
+# Prevent package postinsts starting host-visible services during chroot builds.
+printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
+chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
 
 # Bake the version marker the OS updater reads. Tagged builds describe exactly
 # (nova-os-vX.Y.Z); CI checks out the tag so git describe is accurate. Tarball
-# builds without git metadata fall back to 'unknown' (the updater then reports
-# the latest release as newer by design).
+# builds without git metadata fall back to 'unknown'. Automatic interface
+# updates refuse non-release/unknown versions rather than guessing precedence.
 NOVA_OS_VERSION="$(git -C "${REPO_ROOT}" describe --tags --exact-match 2>/dev/null \
 	|| git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null \
 	|| echo unknown)"
-printf '%s\n' "${NOVA_OS_VERSION}" > "${ROOTFS}/etc/nova-os-version"
-chmod 644 "${ROOTFS}/etc/nova-os-version"
+install -d -m 755 "${ROOTFS}/etc/nova"
+printf '%s\n' "${NOVA_OS_VERSION}" > "${ROOTFS}/etc/nova/interface-version"
+chmod 644 "${ROOTFS}/etc/nova/interface-version"
+ln -sfn /etc/nova/interface-version "${ROOTFS}/etc/nova-os-version"
 log "Version marker: ${NOVA_OS_VERSION}"
 
 cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
@@ -121,44 +143,62 @@ export DEBIAN_FRONTEND=noninteractive
 # stops at an interactive prompt (stdin is not a TTY) and the whole install
 # aborts with exit 100. --force-confdef/--force-confold keep our overlay file.
 APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+cp -L /etc/resolv.conf /tmp/nova-build-resolv.conf
 apt-get $APT_OPTS update
 # Minimal kiosk appliance: kernel + live boot, systemd, X on tty1 (getty
 # autologin for the unprivileged `nova` user), Openbox, nginx on loopback,
-# Chromium as the fullscreen shell. No display manager, nothing to log into.
+# Firefox as the fullscreen shell. No display manager, nothing to log into.
 apt-get $APT_OPTS install -y --no-install-recommends \
-	linux-image-amd64 live-boot live-config \
-	systemd-sysv dbus \
+	linux-generic linux-firmware live-boot live-config initramfs-tools \
+	systemd-sysv systemd-resolved apparmor dbus dbus-x11 \
 	nginx-light \
 	xserver-xorg-core xserver-xorg-input-all xserver-xorg-video-all xinit xauth \
-	openbox obconf \
-	chromium chromium-sandbox \
+	openbox obconf flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk \
 	fonts-dejavu-core fonts-liberation \
-	curl ca-certificates \
-	network-manager pipewire wireplumber pipewire-audio-client-libraries \
-	sudo xterm rsync parted dosfstools whiptail python3 \
+	curl ca-certificates gnupg \
+	network-manager pipewire-audio wireplumber \
+	sudo xterm rsync parted dosfstools whiptail python3 python3-dbus policykit-1 openssl \
 	grub-efi-amd64-bin grub-pc-bin efibootmgr
 
-# Build a NOVA-branded kernel (default on; NOVA_CUSTOM_KERNEL=0 keeps the stock
-# Debian kernel). The script purges the stock kernel and all build-only deps.
-if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
-	apt-get $APT_OPTS update
-	apt-get $APT_OPTS install -y --no-install-recommends \
-		linux-source-6.1 build-essential bc bison flex \
-		libdw-dev libelf-dev libncurses-dev libssl-dev dwarves pkg-config file
-	/usr/local/sbin/nova-kernel-build
-fi
+# systemd-resolved's postinst may replace resolv.conf with a /run symlink.
+# Services cannot start in this chroot, so restore working build-time DNS.
+cp -L --remove-destination /tmp/nova-build-resolv.conf /etc/resolv.conf
+rm /tmp/nova-build-resolv.conf
+
+# Ubuntu Chromium/Firefox packages redirect to Snap. Use Mozilla's signed
+# native Firefox .deb instead: no Snap daemon, PPA, or Debian mixing required.
+install -d -m 755 /etc/apt/keyrings
+curl --fail --show-error --silent --location --proto '=https' --tlsv1.2 \
+    https://packages.mozilla.org/apt/repo-signing-key.gpg -o /tmp/mozilla-key.asc
+MOZILLA_FINGERPRINT="$(gpg --batch --show-keys --with-colons /tmp/mozilla-key.asc | awk -F: '$1 == "fpr" {print $10; exit}')"
+[[ "$MOZILLA_FINGERPRINT" == 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3 ]] || { echo 'Mozilla signing key fingerprint mismatch' >&2; exit 1; }
+gpg --batch --dearmor -o /etc/apt/keyrings/packages.mozilla.org.gpg /tmp/mozilla-key.asc
+chmod 644 /etc/apt/keyrings/packages.mozilla.org.gpg
+rm /tmp/mozilla-key.asc
+printf 'deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg] https://packages.mozilla.org/apt mozilla main\n' > /etc/apt/sources.list.d/mozilla.list
+cat > /etc/apt/preferences.d/mozilla <<'PIN'
+Package: firefox*
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000
+PIN
+apt-get $APT_OPTS update
+apt-get $APT_OPTS install -y --no-install-recommends firefox
+# Ensure this is the native package, not Ubuntu's Snap transition package.
+dpkg-query -W -f='${Version}\n' firefox | grep -qv snap
 
 # Unprivileged kiosk user. No password, no sudo.
 if ! id nova >/dev/null 2>&1; then
 	useradd --create-home --shell /bin/bash nova
 fi
 passwd -l nova
+# Fixed personal roots for the scoped, Firefox-compatible file service.
+install -d -m 700 -o nova -g nova /home/nova/{Documents,Downloads,Desktop,Pictures,Music,Videos}
 # video/input for X.Org device access, audio for the startup sound.
 usermod -aG video,audio,input nova || true
 # tty1 is statically enabled; the drop-in starts agetty with --autologin nova.
 # A locked password means the console cannot be used for anything else either.
 printf 'if [ "$(tty)" = "/dev/tty1" ]; then\n\txinit -- :0 vt1 >>/home/nova/xinit.log 2>&1 || sleep 2\nfi\n' > /home/nova/.profile
-printf 'exec openbox-session\n' > /home/nova/.xinitrc
+printf 'export XDG_CURRENT_DESKTOP=Openbox\nexport XDG_SESSION_DESKTOP=openbox\nexec dbus-run-session -- openbox-session\n' > /home/nova/.xinitrc
 chown nova:nova /home/nova/.profile /home/nova/.xinitrc
 chmod 644 /home/nova/.profile /home/nova/.xinitrc
 
@@ -174,8 +214,8 @@ systemctl set-default multi-user.target
 systemctl enable nginx.service
 # NetworkManager for wired/Wi-Fi (persistent installs), nova-agent for the
 # real-bash Terminal, and pinned getty@tty1 autologin.
-systemctl enable NetworkManager.service
-systemctl enable nova-agent.service
+systemctl enable NetworkManager.service systemd-resolved.service apparmor.service
+systemctl enable nova-agent.service nova-files.service nova-update-recovery.service nova-update.service
 # getty@tty1 is statically enabled in a booted system, but be explicit: pin
 # the autologin drop-in to a known-good state inside the image too.
 systemctl enable getty@tty1.service
@@ -187,9 +227,22 @@ grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-a
 test -L /etc/systemd/system/getty.target.wants/getty@tty1.service
 test -x /usr/bin/xinit
 test -x /usr/bin/openbox-session
+test -x /usr/local/sbin/nova-files.py
+python3 -m py_compile /usr/local/sbin/nova-files.py
 test -x /usr/local/sbin/nova-agent.py
+test -x /usr/local/sbin/nova-desktop-controls.py
+python3 -m py_compile /usr/local/sbin/nova-desktop-controls.py
+test -x /usr/local/sbin/nova-native-apps.py
+python3 -m py_compile /usr/local/sbin/nova-native-apps.py
+python3 -m json.tool /usr/share/nova/native-apps.json >/dev/null
+test -x /usr/bin/flatpak
+test -x /usr/bin/dbus-run-session
 test -x /usr/local/sbin/nova-install
+test -x /usr/local/sbin/nova-account-setup
+python3 -m py_compile /usr/local/sbin/nova-account-setup
 test -x /usr/local/sbin/nova-update
+test -x /usr/local/sbin/nova-update-service.py
+python3 -m py_compile /usr/local/sbin/nova-update-service.py
 test -x /usr/local/sbin/nova-power
 test -x /usr/local/sbin/nova-wifi
 python3 -m py_compile /usr/local/sbin/nova-agent.py
@@ -208,12 +261,11 @@ chmod 440 /etc/sudoers.d/nova-install
 chmod 440 /etc/sudoers.d/nova-update
 chmod 440 /etc/sudoers.d/nova-system
 test -s /etc/nova-os-version
-chromium --version
-if [[ "${NOVA_CUSTOM_KERNEL:-1}" == "1" ]]; then
-	compgen -G "/boot/vmlinuz-*-nova-os*" >/dev/null || { echo 'ERROR: NOVA kernel missing' >&2; exit 1; }
-	compgen -G "/boot/vmlinuz-*-amd64" >/dev/null && { echo 'ERROR: stock kernel still present' >&2; exit 1; } || true
-	compgen -G "/boot/initrd.img-*-nova-os*" >/dev/null || { echo 'ERROR: NOVA initrd missing' >&2; exit 1; }
-fi
+firefox --version
+compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }
+test -f /usr/lib/firefox/distribution/policies.json
+nginx -t
+visudo -cf /etc/sudoers
 
 # Live systems must not require fsck or passwords on first boot.
 # Ensure the live-boot hooks made it into the initramfs.
@@ -229,10 +281,19 @@ mkdir -p "${ROOTFS}/opt/nova"
 cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
 
 echo "STAGE: chroot package install"
-chroot "${ROOTFS}" env NOVA_CUSTOM_KERNEL="${NOVA_CUSTOM_KERNEL:-1}" /usr/local/sbin/nova-chroot-setup.sh
+chroot "${ROOTFS}" /usr/local/sbin/nova-chroot-setup.sh
 rm -f "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
-rm -f "${ROOTFS}/usr/local/sbin/nova-kernel-build"
+rm -f "${ROOTFS}/usr/sbin/policy-rc.d"
 rm -f "${ROOTFS}/etc/resolv.conf"
+ln -s /run/systemd/resolve/stub-resolv.conf "${ROOTFS}/etc/resolv.conf"
+# Keep Ubuntu's upstream /usr/lib/os-release; override only the derivative identity.
+rm -f "${ROOTFS}/etc/os-release"
+nova_os_release > "${ROOTFS}/etc/os-release"
+printf 'NOVA OS (Ubuntu 24.04 LTS) \\n \\l\n' > "${ROOTFS}/etc/issue"
+# Each booted machine must acquire its own identity and entropy.
+truncate -s 0 "${ROOTFS}/etc/machine-id"
+rm -f "${ROOTFS}/var/lib/dbus/machine-id" "${ROOTFS}/var/lib/systemd/random-seed"
+chroot "${ROOTFS}" dpkg-query -W -f='${Package} ${Version}\n' > "${OUTPUT}.manifest"
 
 cleanup
 trap - EXIT
@@ -240,7 +301,8 @@ trap - EXIT
 # ---------------------------------------------------------- assemble ISO
 echo "STAGE: mksquashfs"
 log "Assembling the live filesystem (squashfs)"
-mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp xz -b 1M -noappend -e boot
+# Keep /boot in the rootfs too: the disk installer copies its kernel/initrd from there.
+mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp xz -b 1M -noappend
 
 KERNEL=$(basename "$(ls "${ROOTFS}"/boot/vmlinuz-* | sort -V | tail -n 1)")
 INITRD=$(basename "$(ls "${ROOTFS}"/boot/initrd.img-* | sort -V | tail -n 1)")
@@ -253,22 +315,22 @@ set default=0
 set timeout=5
 
 menuentry "NOVA OS Live" {
-	linux /live/vmlinuz boot=live quiet splash
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
 	initrd /live/initrd.img
 }
 
 menuentry "NOVA OS Live (safe graphics)" {
-	linux /live/vmlinuz boot=live quiet nomodeset xforcevesa
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet nomodeset xforcevesa
 	initrd /live/initrd.img
 }
 
 menuentry "NOVA OS Live (persistent session)" {
-	linux /live/vmlinuz boot=live quiet splash persistence
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash persistence
 	initrd /live/initrd.img
 }
 
 menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" {
-	linux /live/vmlinuz boot=live quiet splash nova.install=1
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1
 	initrd /live/initrd.img
 }
 EOF

@@ -1,10 +1,10 @@
 # Nova-Os
 
-**NOVA Web OS — Beyond Earth. Beyond Limits.**
+**NOVA OS — Ubuntu-based custom desktop. Beyond Earth. Beyond Limits.**
 
 A lightweight, responsive, local-first desktop environment that runs entirely in a modern browser. Built with React, TypeScript, Vite, Tailwind CSS, Lucide icons, and selectively used Framer Motion. No account, paid API, or backend is required for core features.
 
-> NOVA is a web application, not a conventional operating system. It does not modify Windows partitions, the bootloader, BIOS, or security settings. A separate [bootable live image](bootable/README.md) can run NOVA fullscreen on real hardware from a USB stick; it never writes to the internal disk either.
+> NOVA has two modes: a browser-based desktop (the web app below) and an **Ubuntu 24.04 LTS-based custom Linux image** using that desktop as its fullscreen shell. The [bootable image builder](bootable/README.md) targets x86_64 BIOS/UEFI machines, live USB sessions, and optional disk installation. Normal live use does not install to your internal disk; explicitly choosing the installer **erases the selected disk**. The Ubuntu image configuration still requires a full ISO build and VM/hardware validation.
 
 ## Features
 
@@ -15,18 +15,63 @@ A lightweight, responsive, local-first desktop environment that runs entirely in
 - **Mobile phone layout:** edge-to-edge app windows, portrait/landscape adaptation, safe-area support, larger touch controls, mobile browser menus, and touch-friendly Files navigation
 - Global search across apps, website shortcuts, virtual files, notes, events, and settings (`Ctrl + K`), with direct record/section/URL opening
 - Installable production app shell with manifest icons, offline static-asset caching, and a user-controlled update prompt
-- **Files:** virtual folders and plain-text files, rename, safe Trash/restore, permanent-delete confirmation, text import, and download
+- **Files:** virtual folders and plain-text files, rename, safe Trash/restore, permanent-delete confirmation, text import, and download; plus image-only **On this device** personal folders with explicit access, real disk create/rename/upload/download, version-checked text editing, and separate NOVA Disk Trash/Restore
 - **NOVA Browser:** up to eight session tabs, persistent bookmarks, HTTP/HTTPS navigation, search, back/forward, stop/reload, clearable local history, supported fullscreen, sandboxed frames, an official privacy-enhanced YouTube player, offline/stopped pages, and honest external-only handling for known framing restrictions
 - **Terminal:** a restricted custom command interpreter—not a system shell
 - **Notes:** local notes with debounced autosave
 - **Calculator:** keyboard-friendly arithmetic using a dedicated parser, with no `eval`
 - **Calendar:** six-week month view and local event management
 - **Media Player:** local audio/video playback with a session-only queue
-- **App Center:** Discover, NOVA Apps, Installed, Library, and Add Website sections; non-destructive built-in removal/restore, dock pins, search/categories/status, and validated website name/URL/icon/desktop management without executable installation
+- **App Center:** Discover, NOVA Apps, Installed, Library, Add Website, and image-only **Linux Apps** sections; non-destructive built-in removal/restore, dock pins, search/categories/status, and validated website name/URL/icon/desktop management without executable installation
 - **Task Manager:** real running/active/minimized NOVA windows with focus, restore, minimize, and guarded close actions; no fabricated CPU/RAM/GPU telemetry
 - **Settings:** startup (boot animation, desktop animation, boot animation preview, startup sound), light/dark mode, themes, **Neon glow** visual style (on by default, switchable in Appearance → Visual style), custom locally stored wallpapers, window glass/transparency/radius, desktop labels/icons/layout, taskbar clock/size/material/position, cursors, high contrast, reduced motion, compact controls, opaque performance mode, browser storage estimates, and data controls
 - Validated JSON backup import with preview/confirmation and full JSON export, including optional version 1 website shortcuts
 - Keyboard shortcuts, Help Center, responsive layouts, reduced-motion support, and storage error states
+
+### Daily-use readiness and installed accounts
+
+This is not yet a daily-use-certified replacement for Windows/macOS. The
+installer now collects a daily login passphrase and separate administrator
+before erasure, and disables its installed-system autologin. The Terminal bridge
+has protocol-v2 request/session validation and bounded command execution.
+See the [readiness matrix, account flow, security contract and release blockers](docs/daily-use-readiness.md).
+Quick Settings power/Wi-Fi now uses a separate unprivileged local-session
+bridge instead of Terminal sudo; see [scope and limitations](docs/desktop-controls.md).
+Actual image boot/login/hardware validation remains deferred.
+
+### Interface Update Manager (Ubuntu image only)
+
+Settings → Updates uses a dedicated fixed-action service, not Terminal sudo.
+It verifies signed release manifests using pinned image public keys, tracks
+background jobs and recovers interrupted interface/version swaps. **Production
+trust keys/signing secrets still need owner provisioning**; see [signed updates
+and recovery](docs/signed-updates-recovery.md). It updates only the NOVA interface,
+not Ubuntu packages or system services. Old images need service provisioning,
+not just a web-bundle update. See [repair details and diagnosis](docs/interface-updates.md).
+
+### Real personal files (Ubuntu image only)
+
+Files → **On this device** connects Documents, Downloads, Desktop, Pictures,
+Music, and Videos through an unprivileged scoped service, including in Firefox.
+It does not expose system/private configuration folders or USB volumes. Real
+files are separate from IndexedDB virtual files and browser-picked folders; they
+are not included in NOVA's JSON backup. See [scope, security, limits, and deferred
+image checks](docs/real-files.md). ISO/boot/systemd sandbox validation remains
+pending; actual temp-filesystem and local HTTP tests are not a substitute for it.
+
+### Native Linux apps (Ubuntu image only)
+
+App Center → **Linux Apps** adds a curated user-level Flatpak catalog (VLC, GIMP,
+Inkscape, LibreOffice), explicit install/remove confirmations, installed versions,
+background job output, and native-window launch requests. Manual catalog app
+updates and opt-in daily checks/updates are available through the same user-level
+bridge; automatic mode defaults to Off. It requires the updated
+Ubuntu image and its graphical session bridge; the browser-only version explains
+that it cannot install system software. There is no root/sudo package access,
+arbitrary `.deb` support, or native window/dock embedding in this first version.
+See [architecture, security model, and deferred runtime checks](docs/native-linux-apps.md).
+ISO/VM work remains deferred; native installation/launch/update has not been verified in
+a built Ubuntu image yet.
 
 ## Tech stack
 
@@ -181,9 +226,9 @@ The production build includes a web app manifest, 192/512 px PNG icons, a maskab
 
 ## Bootable live image (USB / ISO)
 
-NOVA can also boot on real hardware. The repository ships [`bootable/`](bootable/README.md): a build pipeline that produces `nova-os-live.iso` — a minimal Debian-based live Linux whose only job is to serve the NOVA production build locally (nginx on loopback, never exposed to the network) and open it fullscreen in Chromium kiosk mode. GRUB boots it on BIOS and UEFI. v2.0 adds an **install to disk** mode (UEFI/BIOS), a loopback-only **local bash** agent powering the NOVA Terminal, and a **Windows-Update-style updater** (Settings → Updates) that verifies and applies new interface releases in place — no reinstall required; an optional second ext4 partition labeled `persistence` keeps NOVA data across reboots, and the image boots a NOVA-branded build of Debian's 6.1 kernel. Your internal disk is never touched unless you explicitly choose the installer.
+The [`bootable/`](bootable/README.md) pipeline is configured to build `nova-os-live.iso`, a custom **Ubuntu 24.04 LTS (Noble)** live system with the NOVA desktop. It uses Ubuntu's maintained `linux-generic` kernel and firmware, systemd, NetworkManager, PipeWire, X.Org/Openbox, nginx on loopback, and Mozilla's signed native Firefox `.deb` in kiosk mode (not Ubuntu's Snap transition package). GRUB targets BIOS and UEFI; Secure Boot is not supported. NOVA branding is recorded in `/etc/os-release` while preserving Ubuntu compatibility metadata. The existing explicit disk installer, local bash agent, interface updater, and optional `/home` persistence remain available. This is a focused NOVA appliance, not a GNOME/Ubuntu Desktop image; the browser-only deployment remains a web app. See the bootable guide for build status, migration, and VM acceptance tests.
 
-- **Build it yourself** on a Debian/Ubuntu host: `sudo bootable/build-iso.sh` (see [`bootable/README.md`](bootable/README.md) for requirements, flashing with `dd`/Rufus/balenaEtcher, Secure Boot caveats, and persistence setup).
+- **Build it yourself** on an Ubuntu 24.04 host: `sudo bootable/build-iso.sh` (see [`bootable/README.md`](bootable/README.md) for requirements, flashing with `dd`/Rufus/balenaEtcher, Secure Boot caveats, and persistence setup).
 - **Or let CI build it**: the `Build NOVA OS Live ISO` GitHub Actions workflow (`.github/workflows/build-live-iso.yml`) builds and verifies the image on every manual run and publishes `nova-os-live.iso` plus a SHA-256 checksum as a release asset for tags matching `nova-os-v*`.
 
 NOVA inside the live image keeps the same security model as the web build; the image itself is an appliance, not a general-purpose OS. x86_64 only.

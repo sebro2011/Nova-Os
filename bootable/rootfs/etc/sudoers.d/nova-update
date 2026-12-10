@@ -1,6 +1,3 @@
-# The NOVA OS image bakes in a system updater (like Windows Update). Unlike the
-# disk installer — whose sudoers escape is deleted on installed systems — this
-# entry persists on an installed NOVA OS so the machine can update itself.
-# nova-update is pinned root-owned, verifies every download (sha256) before
-# touching /opt/nova, and is the only NOPASSWD privilege on the system.
-nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-update
+# Interface updates use the fixed-action nova-update.service loopback bridge.
+# No passwordless sudo privilege is granted for the updater. In particular,
+# the unprivileged shell agent retains NoNewPrivileges=true.

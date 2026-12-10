@@ -10,6 +10,16 @@ ExecStart=/usr/bin/python3 /usr/local/sbin/nova-agent.py
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/nova
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+TasksMax=128
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

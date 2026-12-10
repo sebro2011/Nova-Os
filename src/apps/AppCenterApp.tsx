@@ -12,6 +12,7 @@ import { createId, errorMessage } from '../lib/utils';
 import { MAX_WEBSITE_SHORTCUTS, normalizeWebsiteName, normalizeWebsiteUrl } from '../lib/websites';
 import type { AppId, WebsiteShortcut } from '../types';
 import { WebsiteIcon } from '../components/WebsiteIcon';
+import LinuxAppsPanel from './LinuxAppsPanel';
 
 const categories = ['All', 'Productivity', 'System', 'Internet', 'Media'] as const;
 const coreApps = new Set<AppId>(['settings', 'app-center', 'browser', 'task-manager']);
@@ -21,6 +22,7 @@ const sections = [
   { id: 'installed', label: 'Installed' },
   { id: 'library', label: 'Library' },
   { id: 'add-website', label: 'Add Website' },
+  { id: 'linux', label: 'Linux Apps' },
 ] as const;
 type Section = typeof sections[number]['id'];
 
@@ -67,8 +69,8 @@ export default function AppCenterApp() {
 
   const installedApps = (app: AppDefinition) => !preferences.removedApps.includes(app.id);
   const visibleApps = useMemo(() => appList.filter((app) => {
-    if (section === 'installed' && !installedApps(app)) return false;
-    if (section === 'discover' && !installedApps(app)) return false;
+    if (section === 'installed' && preferences.removedApps.includes(app.id)) return false;
+    if (section === 'discover' && preferences.removedApps.includes(app.id)) return false;
     return (category === 'All' || app.category === category) && `${app.title} ${app.description}`.toLowerCase().includes(query.trim().toLowerCase());
   }), [section, category, query, preferences.removedApps]);
   const discoverApps = section === 'discover' ? visibleApps.filter((app) => ['files', 'browser', 'notes', 'media', 'task-manager'].includes(app.id)).slice(0, 5) : visibleApps;
@@ -179,8 +181,10 @@ export default function AppCenterApp() {
   return (
     <div className="app-scroll h-full overflow-y-auto bg-black/5 p-4 sm:p-5">
       <div className="mx-auto max-w-4xl">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div className="flex-1"><p className="eyebrow">CONTROLLED APP COLLECTION</p><h2 className="mt-1.5 text-xl font-semibold tracking-tight text-ink/85">App Center</h2><p className="mt-1 text-[11px] text-muted">Built-in NOVA apps and your safe website shortcuts. No executable downloads.</p></div>{section !== 'add-website' && <label className="relative sm:w-56"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><span className="sr-only">Search App Center</span><input className="nova-input !pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your collection" /></label>}</div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div className="flex-1"><p className="eyebrow">CONTROLLED APP COLLECTION</p><h2 className="mt-1.5 text-xl font-semibold tracking-tight text-ink/85">App Center</h2><p className="mt-1 text-[11px] text-muted">NOVA apps, website shortcuts, and native Linux apps on the NOVA OS image.</p></div>{section !== 'add-website' && <label className="relative sm:w-56"><Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><span className="sr-only">Search App Center</span><input className="nova-input !pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your collection" /></label>}</div>
         <nav className="app-scroll mt-5 flex gap-1.5 overflow-x-auto pb-1" aria-label="App Center sections">{sections.map((item) => <button key={item.id} className={`shrink-0 rounded-full border px-3 py-1.5 text-[10px] transition-colors ${section === item.id ? 'border-[rgba(var(--accent-rgb),0.25)] bg-[rgba(var(--accent-rgb),0.1)] accent-text' : 'border-ink/[0.06] text-muted hover:bg-ink/[0.04]'}`} onClick={() => { setSection(item.id); setFormError(''); if (item.id !== 'add-website') { setEditingId(null); setForm(emptyForm); } }} aria-pressed={section === item.id}>{item.id === 'add-website' ? <Plus size={11} className="mr-1 inline" /> : null}{item.label}</button>)}</nav>
+
+        {section === 'linux' && <LinuxAppsPanel query={query} />}
 
         {(section === 'apps' || section === 'installed') && <div className="app-scroll mt-4 flex gap-1.5 overflow-x-auto pb-1" aria-label="App categories">{categories.map((item) => <button key={item} className={`shrink-0 rounded-full px-3 py-1.5 text-[10px] ${category === item ? 'bg-ink/[0.08] text-ink/75' : 'text-muted hover:bg-ink/[0.04]'}`} onClick={() => setCategory(item)} aria-pressed={category === item}>{item}</button>)}</div>}
 

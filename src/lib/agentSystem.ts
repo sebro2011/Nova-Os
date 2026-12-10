@@ -2,18 +2,16 @@
  * Client for the NOVA OS image's live system endpoints.
  *
  * On the image, the loopback agent (same-origin /__agent/) exposes
- * GET /stats (CPU/memory/uptime/disk, read from /proc) and the image ships
- * root-owned nova-power / nova-wifi helpers (invoked via `sudo -n`).
+ * GET /stats (CPU/memory/uptime/disk, read from /proc). A separate
+ * unprivileged desktop session bridge provides power/Wi-Fi controls.
  * Everywhere else none of this exists — callers must fall back to the
  * regular web behaviour.
  */
 
-import { execOnAgent } from './novaAgent';
 
 /**
- * Shell-quotes one argument for the bash -lc the agent uses. Anything the
- * user can type (an SSID, a Wi-Fi password) must go through this — never
- * interpolated raw.
+ * Legacy general-purpose shell quoting utility. Desktop controls never use
+ * shell interpolation; in particular, Wi-Fi secrets must not enter commands.
  */
 export function shellQuoteArg(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
@@ -62,7 +60,7 @@ export async function fetchAgentStats(timeoutMs = 1800): Promise<AgentStats | nu
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch('/__agent/stats', { signal: controller.signal, cache: 'no-store' });
+    const response = await fetch('/__agent/stats', { signal: controller.signal, cache: 'no-store', headers: { 'X-Nova-Agent': '1' } });
     if (!response.ok) return null;
     return parseAgentStats(await response.text());
   } catch {
@@ -133,35 +131,5 @@ export function parseWifiStatus(raw: string): WifiStatus | null {
     };
   } catch {
     return null;
-  }
-}
-
-export async function readWifiStatus(): Promise<WifiStatus | null> {
-  try {
-    const result = await execOnAgent('nova-wifi status');
-    return parseWifiStatus(result.stdout);
-  } catch {
-    return null;
-  }
-}
-
-export async function scanWifiNetworks(): Promise<WifiNetwork[] | null> {
-  try {
-    const result = await execOnAgent('nova-wifi list');
-    if (result.code !== 0) return null;
-    return parseWifiList(result.stdout);
-  } catch {
-    return null;
-  }
-}
-
-export type PowerAction = 'reboot' | 'suspend' | 'poweroff';
-
-/** Issues a power action via the NOPASSWD nova-power helper. Fire-and-forget. */
-export async function requestPowerAction(action: PowerAction): Promise<void> {
-  try {
-    await execOnAgent(`sudo -n nova-power ${action}`);
-  } catch {
-    // The machine is going down — a broken fetch here is expected.
   }
 }

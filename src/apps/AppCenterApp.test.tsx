@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   putRecord: vi.fn(async () => undefined),
   deleteRecord: vi.fn(async () => undefined),
   notifyWebsitesChanged: vi.fn(),
+  fetchNativeStatus: vi.fn(async () => ({ apiVersion: 1, available: false, apps: [], job: null, error: 'No session' })),
   websites: [] as WebsiteShortcut[],
   preferences: {
     colorMode: 'dark', theme: 'cosmic', accent: 'blue', wallpaper: 'aurora', customWallpaperId: null,
@@ -21,6 +22,7 @@ vi.mock('../context/PreferencesContext', () => ({ usePreferences: () => ({ prefe
 vi.mock('../context/NotificationContext', () => ({ useNotifications: () => ({ notify: mocks.notify }) }));
 vi.mock('../context/LaunchContext', () => ({ useLauncher: () => ({ openApp: mocks.openApp }) }));
 vi.mock('../hooks/useWebsiteShortcuts', () => ({ useWebsiteShortcuts: () => ({ websites: mocks.websites, loading: false, error: '' }), notifyWebsitesChanged: mocks.notifyWebsitesChanged }));
+vi.mock('../lib/nativeApps', async (original) => ({ ...await original<typeof import('../lib/nativeApps')>(), fetchNativeStatus: mocks.fetchNativeStatus }));
 vi.mock('../lib/db', () => ({ putRecord: mocks.putRecord, deleteRecord: mocks.deleteRecord }));
 
 afterEach(() => {
@@ -33,6 +35,14 @@ afterEach(() => {
 });
 
 describe('App Center management', () => {
+  it('only probes the native service after Linux Apps is selected', async () => {
+    render(<AppCenterApp />);
+    expect(mocks.fetchNativeStatus).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Linux Apps' }));
+    expect(await screen.findByText('NOVA OS desktop session required')).toBeInTheDocument();
+    expect(mocks.fetchNativeStatus).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps existing pins and explains when the Dock is full', () => {
     mocks.preferences.dockPinned = ['files', 'browser', 'terminal', 'settings', 'notes', 'calculator', 'calendar', 'media', 'app-center'];
     render(<AppCenterApp />);

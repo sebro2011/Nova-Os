@@ -11,6 +11,9 @@ server {
     # Security headers mirroring vercel.json's intent for the local image.
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
+    # Prevent remote frame redirects from loading this privileged application.
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+    add_header X-Frame-Options DENY always;
 
     gzip on;
     gzip_vary on;
@@ -22,6 +25,53 @@ server {
         add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
+    # No sudo: active local login session + logind/NetworkManager polkit.
+    location /__desktop/ {
+        proxy_pass http://127.0.0.1:8085/;
+        proxy_set_header Host $http_host;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 25s;
+        client_max_body_size 2k;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    # Fixed check/apply jobs, separate from the unprivileged shell agent.
+    location /__update/ {
+        proxy_pass http://127.0.0.1:8084/;
+        proxy_set_header Host $http_host;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 10s;
+        client_max_body_size 512;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    # No shell or arbitrary paths: scoped real personal folders only.
+    location /__files/ {
+        proxy_pass http://127.0.0.1:8083/;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 35s;
+        proxy_set_header Host $http_host;
+        client_max_body_size 26m;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    }
+
+    # Session-scoped, unprivileged native app manager. Separate from the
+    # NoNewPrivileges system agent; inherits X11/DBus from Openbox instead.
+    location /__native/ {
+        proxy_pass http://127.0.0.1:8082/;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 12s;
+        proxy_set_header Host $http_host;
+        client_max_body_size 2k;
+        add_header Cache-Control "no-store" always;
+    }
+
     location /__agent/ {
         # Local system agent (real bash) — exists only on the live/installed
         # image. nginx listens on loopback and proxies same-origin, so NOVA can
@@ -30,13 +80,16 @@ server {
         proxy_http_version 1.1;
         proxy_connect_timeout 2s;
         proxy_read_timeout 25s;
-        proxy_set_header Host $host;
+        client_max_body_size 50k;
+        proxy_set_header Host $http_host;
         add_header X-Content-Type-Options nosniff always;
         add_header Cache-Control "no-store" always;
     }
 
     location = /index.html {
         add_header Cache-Control "no-cache";
+        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        add_header X-Frame-Options DENY always;
     }
 
     location = /sw.js {

@@ -1,203 +1,412 @@
 #!/usr/bin/env python3
-"""nova-update — Windows-Update-style in-place updater for NOVA OS.
+"""Signed NOVA interface updates, with journalled interrupted-swap recovery.
 
-Usage:
-  nova-update --check    Print one JSON line:
-                         {"current": str, "latest": str,
-                          "bundleAvailable": bool, "updateAvailable": bool}
-  nova-update --apply    Download the latest released NOVA app bundle
-                         (nova-app-<tag>.tar.gz + .sha256 from GitHub Releases),
-                         verify it, atomically swap NOVA's web root, keep one
-                         rollback copy, reload nginx, and print one JSON line:
-                         {"ok": true, "version": str, "backup": str}
-
-The updater replaces only the NOVA web application bundle (/opt/nova) plus the
-version marker (/etc/nova-os-version). Kernel, systemd units, and packages are
-not touched — run `apt-get update && apt-get upgrade` as root for those.
-
-Notes:
-  * A live USB without a persistence partition loses the update on reboot.
-    Systems installed to a disk keep it permanently.
-  * Only the sha256 published next to the bundle in the same GitHub Release is
-    trusted; the download happens over HTTPS from github.com.
-  * Rollback copy lives at /opt/nova.previous. To roll back manually:
-      systemctl stop nginx && rm -rf /opt/nova && mv /opt/nova.previous /opt/nova
-      && systemctl start nginx
-
-Environment overrides (used by the build and by tests):
-  NOVA_UPDATE_API     release metadata URL (default: the latest release of sebro2011/Nova-Os)
-  NOVA_OPT_DIR        web root to swap (default: /opt/nova)
-  NOVA_VERSION_FILE   version marker path (default: /etc/nova-os-version)
+Not an Ubuntu/kernel/service updater. Keys come only from the provisioned local
+trust directory, never from release assets. No key = no signed update install.
+--recover is a fixed boot/admin action, never a browser-supplied command.
 """
-
+import fcntl
 import hashlib
 import json
 import os
+from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
+from urllib.parse import urlsplit
 
-REPO = os.environ.get("NOVA_UPDATE_REPO", "sebro2011/Nova-Os")
-API = os.environ.get("NOVA_UPDATE_API", f"https://api.github.com/repos/{REPO}/releases/latest")
-OPT_DIR = os.environ.get("NOVA_OPT_DIR", "/opt/nova")
-VERSION_FILE = os.environ.get("NOVA_VERSION_FILE", "/etc/nova-os-version")
+REPO = os.environ.get('NOVA_UPDATE_REPO', 'sebro2011/Nova-Os')
+API = os.environ.get('NOVA_UPDATE_API', f'https://api.github.com/repos/{REPO}/releases/latest')
+OPT_DIR = os.environ.get('NOVA_OPT_DIR', '/opt/nova')
+VERSION_FILE = os.environ.get('NOVA_VERSION_FILE', '/etc/nova/interface-version')
+KEY_DIR = os.environ.get('NOVA_UPDATE_KEY_DIR', '/usr/share/nova/update-keys')
 TIMEOUT = 30
+MAX_ARCHIVE = 256 * 1024 * 1024
+
+
+class UpdateError(Exception):
+    pass
 
 
 def emit(payload, code=0):
     print(json.dumps(payload))
-    sys.exit(code)
+    raise SystemExit(code)
 
 
 def current_version():
     try:
-        with open(VERSION_FILE, "r", encoding="utf-8") as handle:
-            value = handle.read().strip()
-            return value or "unknown"
+        return Path(VERSION_FILE).read_text().strip() or 'unknown'
     except OSError:
-        return "unknown"
+        return 'unknown'
 
 
 def fetch_json(url):
-    request = urllib.request.Request(url, headers={
-        "User-Agent": "nova-update",
-        "Accept": "application/vnd.github+json",
-    })
+    request = urllib.request.Request(url, headers={'User-Agent': 'nova-update', 'Accept': 'application/vnd.github+json'})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return json.load(response)
+        raw = response.read(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        raise UpdateError('Release metadata exceeds size limit.')
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise UpdateError('Invalid release metadata.')
+    return value
 
 
 def find_asset(release, name):
-    for asset in release.get("assets", []):
-        if asset.get("name") == name:
-            return asset
-    return None
+    matches = [item for item in release.get('assets', []) if isinstance(item, dict) and item.get('name') == name]
+    if len(matches) > 1:
+        raise UpdateError('Ambiguous release assets.')
+    return matches[0] if matches else None
 
 
 def sha256_file(path):
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def download(url, dest):
-    request = urllib.request.Request(url, headers={"User-Agent": "nova-update"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response, open(dest, "wb") as out:
-        shutil.copyfileobj(response, out, 1024 * 1024)
+def download(url, dest, limit=MAX_ARCHIVE):
+    if not isinstance(url, str) or urlsplit(url).scheme != 'https':
+        raise UpdateError('Release assets must use HTTPS.')
+    request = urllib.request.Request(url, headers={'User-Agent': 'nova-update'})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response, open(dest, 'wb') as out:
+        if urlsplit(response.geturl()).scheme != 'https':
+            raise UpdateError('Release redirect did not use HTTPS.')
+        total = 0
+        while True:
+            chunk = response.read(min(1024 * 1024, limit + 1 - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise UpdateError('Release asset exceeds size limit.')
+            out.write(chunk)
+
+
+def release_tag(release):
+    tag = release.get('tag_name')
+    if not isinstance(tag, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', tag):
+        emit({'error': 'Release metadata has an invalid tag_name.'}, 6)
+    return tag
+
+
+def version_number(tag):
+    match = re.fullmatch(r'(?:nova-os-)?v?(\d+)(?:\.(\d+))?(?:\.(\d+))?', tag)
+    if not match or any(len(value) > 1 and value.startswith('0') for value in match.groups() if value is not None):
+        emit({'error': 'Cannot safely compare release versions. A stable numeric current/release version is required; use administrator recovery for development images.'}, 6)
+    return tuple(int(value or 0) for value in match.groups())
+
+
+def is_newer(tag, current):
+    latest_number, current_number = version_number(tag), version_number(current)
+    if latest_number < current_number:
+        emit({'error': 'Refusing a downgrade: latest published release is older than the installed interface.'}, 6)
+    return latest_number > current_number
+
+
+def trusted_keys(key_dir=None, allow_empty=False):
+    directory = Path(key_dir or KEY_DIR)
+    if directory.is_symlink():
+        raise UpdateError('Trust directory must not be a symlink.')
+    system_trust = key_dir is None and KEY_DIR == '/usr/share/nova/update-keys'
+    if directory.exists():
+        directory_info = directory.stat()
+        if directory_info.st_mode & 0o022 or (system_trust and directory_info.st_uid != 0):
+            raise UpdateError('Unsafe update trust-directory ownership or permissions.')
+        for entry in directory.iterdir():
+            if entry.name != 'README.md' and entry.suffix != '.pem':
+                raise UpdateError('Trust directory may contain only public PEM keys and its README.')
+    keys = sorted(directory.glob('*.pem'))
+    if not keys and not allow_empty:
+        raise UpdateError('No trusted update public key is provisioned. Signed updates are disabled until an administrator installs the release public key.')
+    if len(keys) > 8:
+        raise UpdateError('Too many trusted update keys; administrator review required.')
+    for key in keys:
+        info = key.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > 16384
+                or (system_trust and info.st_uid != 0)):
+            raise UpdateError('Unsafe update public-key file permissions/type.')
+        # Reject a mistakenly copied private key before it can enter an image,
+        # even on development builds which have no signature to verify yet.
+        pem = key.read_bytes()
+        if not pem.startswith(b'-----BEGIN PUBLIC KEY-----') or b'PRIVATE KEY' in pem:
+            raise UpdateError('Only public-key PEM material is allowed in the trust directory.')
+        checked = subprocess.run(['/usr/bin/openssl', 'rsa', '-pubin', '-in', str(key), '-text', '-noout'],
+                                 capture_output=True, timeout=10)
+        bits = re.search(rb'Public-Key: \((\d+) bit\)', checked.stdout)
+        if checked.returncode or not bits or not 3072 <= int(bits[1]) <= 8192:
+            raise UpdateError('Trusted key must be a valid RSA public key of 3072–8192 bits.')
+    return keys
+
+
+def verify_signature(manifest_path, signature_path, key_dir=None):
+    """RSA/SHA-256 with explicitly provisioned RSA >=3072-bit public keys."""
+    for key in trusted_keys(key_dir):
+        result = subprocess.run(['/usr/bin/openssl', 'dgst', '-sha256', '-verify', str(key),
+                                 '-signature', str(signature_path), str(manifest_path)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        if result.returncode == 0:
+            return key.name
+    raise UpdateError('Update signature is invalid or was not made by a trusted release key.')
+
+
+def signed_manifest(release, tag, work):
+    archive = f'nova-app-{tag}.tar.gz'
+    names = [archive, archive + '.sha256', archive + '.manifest.json', archive + '.manifest.json.sig']
+    assets = [find_asset(release, name) for name in names]
+    if not all(assets):
+        return None
+    manifest_path = Path(work) / 'release.json'
+    signature_path = Path(work) / 'release.sig'
+    download(assets[2]['browser_download_url'], manifest_path, 16384)
+    download(assets[3]['browser_download_url'], signature_path, 16384)
+    signer = verify_signature(manifest_path, signature_path)
+    value = json.loads(manifest_path.read_bytes())
+    if (not isinstance(value, dict) or set(value) != {'schema', 'tag', 'archive', 'sha256', 'bytes'}
+            or type(value['schema']) is not int or value['schema'] != 1 or value['tag'] != tag or value['archive'] != archive
+            or not isinstance(value['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', value['sha256'])
+            or type(value['bytes']) is not int or not 0 < value['bytes'] <= MAX_ARCHIVE):
+        raise UpdateError('Signed manifest does not match this release, archive, or schema.')
+    return value, assets, signer
+
+
+def parent():
+    return Path(OPT_DIR).parent
+
+
+def journal_path():
+    return parent() / '.nova-update-transaction.json'
+
+
+def fsync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write(path, data, mode=0o600):
+    path = Path(path)
+    fd, temporary = tempfile.mkstemp(prefix='.nova-state-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(data.encode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        fsync_dir(path.parent)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def identity(path):
+    try:
+        info = Path(path).lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        raise UpdateError('Update directory is not a real directory; manual recovery required.')
+    return [info.st_dev, info.st_ino]
+
+
+def recovery_state():
+    journal = journal_path()
+    if not journal.exists():
+        return None
+    info = journal.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 8192:
+        raise UpdateError('Unsafe recovery journal; manual administrator recovery required.')
+    state = json.loads(journal.read_bytes())
+    if (not isinstance(state, dict) or set(state) != {'schema', 'oldVersion', 'newVersion', 'old', 'new', 'work'}
+            or type(state['schema']) is not int or state['schema'] != 1 or not isinstance(state['work'], str)
+            or not re.fullmatch(r'\.nova-update-[A-Za-z0-9_-]+', state['work'])
+            or any(not isinstance(state[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', state[key]) for key in ('oldVersion', 'newVersion'))
+            or any(not isinstance(state[key], list) or len(state[key]) != 2
+                   or any(type(item) is not int or item < 0 for item in state[key]) for key in ('old', 'new'))):
+        raise UpdateError('Invalid recovery journal; manual administrator recovery required.')
+    work = parent() / state['work']
+    info = work.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
+        raise UpdateError('Unsafe recovery work directory; manual recovery required.')
+    return state
+
+
+def recover_transaction():
+    state = recovery_state()
+    if state is None:
+        return False
+    live, previous = Path(OPT_DIR), Path(OPT_DIR + '.previous')
+    work = parent() / state['work']
+    live_id, previous_id = identity(live), identity(previous)
+    if live_id != state['old']:
+        if previous_id != state['old'] or live_id not in (None, state['new']):
+            raise UpdateError('Recovery directories do not match the journal. No unknown data was deleted; manual recovery required.')
+        if live_id == state['new']:
+            if (work / 'failed').exists():
+                raise UpdateError('Recovery holding directory already exists; manual recovery required.')
+            os.rename(live, work / 'failed')
+            fsync_dir(work)
+            fsync_dir(parent())
+        os.rename(previous, live)
+        fsync_dir(parent())
+    atomic_write(VERSION_FILE, state['oldVersion'] + '\n', 0o644)
+    (parent() / '.nova-previous.json').unlink(missing_ok=True)
+    journal_path().unlink()
+    fsync_dir(parent())
+    shutil.rmtree(work)
+    return True
+
+
+def publish(staging, work, old_version, tag):
+    live, previous = Path(OPT_DIR), Path(OPT_DIR + '.previous')
+    old_id, new_id = identity(live), identity(staging)
+    if old_id is None or new_id is None or journal_path().exists():
+        raise UpdateError('A complete current interface and clean transaction state are required.')
+    # Persist extracted data before publishing metadata referring to it.
+    for root, dirs, files in os.walk(staging):
+        for name in files:
+            with open(Path(root) / name, 'rb') as handle:
+                os.fsync(handle.fileno())
+        fsync_dir(root)
+    fsync_dir(work)
+    state = {'schema': 1, 'oldVersion': old_version, 'newVersion': tag,
+             'old': old_id, 'new': new_id, 'work': Path(work).name}
+    atomic_write(journal_path(), json.dumps(state))
+    try:
+        if previous.exists():
+            identity(previous)  # reject symlink/special backups
+            shutil.rmtree(previous)
+        os.rename(live, previous)
+        fsync_dir(parent())
+        os.rename(staging, live)
+        fsync_dir(parent())
+        atomic_write(VERSION_FILE, tag + '\n', 0o644)
+        atomic_write(parent() / '.nova-previous.json', json.dumps({'version': old_version, 'identity': old_id}))
+        # Journal removal is the commit point. Until here, boot recovery always
+        # returns to the old directory AND old version, even if new is present.
+        journal_path().unlink()
+        fsync_dir(parent())
+    except Exception as error:
+        if not journal_path().exists():
+            raise UpdateError('Interface was published but final durability confirmation failed; inspect the installed version before retrying.') from error
+        try:
+            recover_transaction()
+        except Exception as recovery_error:
+            raise UpdateError('Update interrupted; automatic rollback could not complete. Recovery journal retained; administrator recovery required.') from recovery_error
+        raise UpdateError('Update failed; previous interface and version restored.') from error
 
 
 def cmd_check():
     try:
+        if journal_path().exists():
+            raise UpdateError('Interrupted update pending. Run the boot recovery service or administrator nova-update --recover before checking.')
         release = fetch_json(API)
-    except Exception as error:  # noqa: BLE001 — report any network/JSON failure uniformly
-        emit({"error": f"release check failed: {error}"}, 6)
-    tag = release.get("tag_name") or "unknown"
-    bundle_name = f"nova-app-{tag}.tar.gz"
-    bundle = find_asset(release, bundle_name)
-    current = current_version()
-    emit({
-        "current": current,
-        "latest": tag,
-        "bundleAvailable": bundle is not None,
-        "updateAvailable": bundle is not None and tag != current,
-    })
+        tag = release_tag(release)
+        current = current_version()
+        newer = is_newer(tag, current)
+        with tempfile.TemporaryDirectory(prefix='nova-update-check-') as work:
+            verified = signed_manifest(release, tag, work)
+        emit({'current': current, 'latest': tag, 'bundleAvailable': verified is not None,
+              'updateAvailable': verified is not None and newer, 'signatureVerified': verified is not None})
+    except Exception as error:
+        emit({'error': str(error)}, 6)
 
 
-def cmd_apply():
+def cmd_apply(expected=None):
+    work = None
     try:
+        # Also recover an interrupted previous service job before a fresh apply.
+        recover_transaction()
         release = fetch_json(API)
-    except Exception as error:  # noqa: BLE001
-        emit({"error": f"release check failed: {error}"}, 6)
-    tag = release.get("tag_name")
-    if not tag:
-        emit({"error": "release metadata has no tag_name"}, 6)
-
-    current = current_version()
-    if tag == current:
-        emit({"ok": True, "alreadyUpToDate": True, "version": current})
-
-    bundle_name = f"nova-app-{tag}.tar.gz"
-    checksum_name = f"{bundle_name}.sha256"
-    bundle = find_asset(release, bundle_name)
-    checksum = find_asset(release, checksum_name)
-    if bundle is None or checksum is None:
-        emit({"error": f"release {tag} does not ship {bundle_name} (+ .sha256). Reinstall from the latest ISO instead."}, 2)
-
-    work = tempfile.mkdtemp(prefix="nova-update-")
-    try:
-        archive = os.path.join(work, bundle_name)
-        checksum_file = os.path.join(work, checksum_name)
-        try:
-            download(bundle["browser_download_url"], archive)
-            download(checksum["browser_download_url"], checksum_file)
-        except Exception as error:  # noqa: BLE001
-            emit({"error": f"download failed: {error}"}, 7)
-
-        with open(checksum_file, "r", encoding="utf-8") as handle:
-            expected = handle.read().split()[0].strip().lower()
+        tag = release_tag(release)
+        if expected is not None and tag != expected:
+            raise UpdateError('Latest release changed since confirmation. Check for updates again.')
+        current = current_version()
+        if not is_newer(tag, current):
+            emit({'ok': True, 'alreadyUpToDate': True, 'version': current})
+        work = tempfile.mkdtemp(prefix='.nova-update-', dir=parent())
+        verified = signed_manifest(release, tag, work)
+        if verified is None:
+            emit({'error': 'Release does not contain the archive, checksum, signed manifest and signature required for a trusted update.'}, 2)
+        manifest, assets, signer = verified
+        archive = Path(work) / manifest['archive']
+        checksum = Path(work) / 'checksum'
+        download(assets[0]['browser_download_url'], archive, manifest['bytes'])
+        download(assets[1]['browser_download_url'], checksum, 4096)
+        fields = checksum.read_text().split()
         actual = sha256_file(archive)
-        if actual != expected:
-            emit({"error": "checksum mismatch — aborting before any change is applied"}, 4)
-
-        staging = os.path.join(work, "staging")
-        os.makedirs(staging)
-        try:
-            with tarfile.open(archive, "r:gz") as tar:
-                for member in tar.getmembers():
-                    name = member.name
-                    if os.path.isabs(name) or ".." in name.split("/"):
-                        emit({"error": f"refusing unsafe archive member: {name}"}, 8)
-                    if member.issym() or member.islnk():
-                        emit({"error": f"refusing symlink in archive member: {name}"}, 8)
-                tar.extractall(staging)
-        except tarfile.TarError as error:
-            emit({"error": f"could not extract {bundle_name}: {error}"}, 8)
-        if not os.path.isfile(os.path.join(staging, "index.html")):
-            emit({"error": "bundle is missing index.html — refusing to install"}, 8)
-
-        previous = f"{OPT_DIR}.previous"
-        try:
-            if os.path.isdir(previous):
-                shutil.rmtree(previous)
-            if os.path.isdir(OPT_DIR):
-                os.rename(OPT_DIR, previous)
-            os.rename(staging, OPT_DIR)
-        except OSError as error:
-            # Best-effort rollback so the desktop is not left without a bundle.
-            try:
-                if not os.path.isdir(OPT_DIR) and os.path.isdir(previous):
-                    os.rename(previous, OPT_DIR)
-            except OSError:
-                pass
-            emit({"error": f"swap failed (rolled back if possible): {error}"}, 5)
-
-        with open(VERSION_FILE, "w", encoding="utf-8") as handle:
-            handle.write(tag + "\n")
-        for root, dirs, files in os.walk(OPT_DIR):
-            os.chmod(root, 0o755)
-            for name in files:
-                os.chmod(os.path.join(root, name), 0o644)
-        subprocess.run(["systemctl", "reload", "nginx"], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        emit({"ok": True, "version": tag, "backup": previous})
+        if archive.stat().st_size != manifest['bytes'] or actual != manifest['sha256'] or not fields or fields[0].lower() != actual:
+            emit({'error': 'Checksum/size mismatch against signed manifest; no interface change applied.'}, 4)
+        staging = Path(work) / 'staging'
+        staging.mkdir()
+        with tarfile.open(archive, 'r:gz') as tar:
+            members = []
+            total = 0
+            for member in tar:
+                total += member.size
+                if len(members) >= 20000 or total > 512 * 1024 * 1024:
+                    emit({'error': 'Bundle exceeds extraction limits.'}, 8)
+                if (os.path.isabs(member.name) or '..' in member.name.split('/')
+                        or not (member.isfile() or member.isdir()) or member.size < 0):
+                    emit({'error': 'Unsafe archive entry; refusing update.'}, 8)
+                member.uid, member.gid = os.geteuid(), os.getegid()
+                member.uname = member.gname = ''
+                member.mode = 0o755 if member.isdir() else 0o644
+                members.append(member)
+            tar.extractall(staging, members=members)
+        if not (staging / 'index.html').is_file():
+            emit({'error': 'Bundle is missing index.html.'}, 8)
+        staging.chmod(0o755)
+        publish(staging, work, current, tag)
+        emit({'ok': True, 'version': tag, 'backup': OPT_DIR + '.previous', 'signer': signer})
+    except UpdateError as error:
+        emit({'error': str(error)}, 5)
+    except Exception:
+        emit({'error': 'Update failed. Check storage, network and recovery state before retrying.'}, 7)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        # Never erase transaction evidence while a recovery journal is pending.
+        if work is not None and not journal_path().exists():
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def main():
     args = sys.argv[1:]
-    if args == ["--check"]:
+    if args == ['--check']:
         cmd_check()
-    elif args == ["--apply"]:
-        cmd_apply()
+    elif args == ['--validate-keys']:
+        try:
+            keys = trusted_keys(allow_empty=True)
+            emit({'ok': True, 'trustedKeys': len(keys), 'configured': bool(keys)})
+        except Exception as error:
+            emit({'error': str(error)}, 5)
+    elif args == ['--recover']:
+        try:
+            emit({'ok': True, 'recovered': recover_transaction(), 'version': current_version()})
+        except Exception as error:
+            emit({'error': str(error)}, 5)
+    elif args == ['--apply'] or (len(args) == 2 and args[0] == '--apply'):
+        cmd_apply(args[1] if len(args) == 2 else None)
     else:
-        emit({"error": "usage: nova-update [--check|--apply]"}, 64)
+        emit({'error': 'Usage: nova-update --check | --apply [checked-tag] | --recover'}, 64)
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    if sys.argv[1:] in (['--check'], ['--validate-keys']):
+        main()
+    # Serialize recovery, direct CLI apply and service invocations alike.
+    with open(parent() / '.nova-update.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            emit({'error': 'Another updater/recovery is running.'}, 9)
+        main()

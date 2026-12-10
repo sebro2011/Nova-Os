@@ -54,12 +54,19 @@ DISK=$(whiptail --title "NOVA OS Installer" --menu "Choose the disk to install N
 
 SIZE_BYTES=$(lsblk -dbno SIZE "$DISK")
 SIZE_GIB=$(( SIZE_BYTES / 1024 / 1024 / 1024 ))
-[[ $SIZE_GIB -ge 4 ]] || fatal "disk $DISK is only ${SIZE_GIB} GiB; need at least 4 GiB"
+[[ $SIZE_GIB -ge 16 ]] || fatal "disk $DISK is only ${SIZE_GIB} GiB; need at least 16 GiB"
 
 if ! whiptail --title "NOVA OS Installer" --yesno "Really erase $DISK (~${SIZE_GIB} GiB)?\n\nEvery partition on it will be wiped. This cannot be undone." 12 70; then
 	echo "aborted at erase confirmation"
 	exit 0
 fi
+# Collect account choices BEFORE the final erase confirmation. Plaintext
+# passphrases never enter shell variables/files/argv or the install log.
+ACCOUNT_CONFIG=$(mktemp /run/nova-install-accounts.XXXXXX)
+chmod 600 "$ACCOUNT_CONFIG"
+trap 'rm -f -- "$ACCOUNT_CONFIG"' EXIT
+/usr/local/sbin/nova-account-setup --collect > "$ACCOUNT_CONFIG" || fatal "account setup cancelled; disk was not erased"
+
 CONFIRM=$(whiptail --title "NOVA OS Installer" --inputbox "Final check. Type ERASE (all caps) to wipe $DISK and install NOVA OS." 12 70 "" 3>&1 1>&2 2>&3) || { echo "aborted at final confirmation"; exit 0; }
 [[ $CONFIRM == "ERASE" ]] || fatal "confirmation did not match; nothing was changed"
 
@@ -117,9 +124,8 @@ echo "installer: copying live system to $ROOT_PART (this takes a few minutes)"
 rsync -aAXHS --info=progress2 \
 	--exclude=/proc --exclude=/sys --exclude=/dev --exclude=/tmp --exclude=/run \
 	--exclude=/mnt --exclude=/target --exclude=/live \
-	--exclude=/home/nova/chromium.log --exclude=/home/nova/xinit.log \
+	--exclude=/home/nova/desktop-controls.log --exclude=/home/nova/firefox.log --exclude=/home/nova/native-apps.log --exclude=/home/nova/xinit.log \
 	--exclude=/var/log/nova-install.log \
-	--exclude=/etc/resolv.conf \
 	/ "$TARGET"/
 
 mkdir -p "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/tmp" "$TARGET/run" "$TARGET/mnt"
@@ -136,6 +142,11 @@ ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART")
 } > "$TARGET/etc/fstab"
 
 printf 'nova-os\n' > "$TARGET/etc/hostname"
+
+# Configure only the copied target. Failure stops before any success claim.
+echo "installer: configuring daily login and separate administrator"
+/usr/local/sbin/nova-account-setup --apply "$TARGET" < "$ACCOUNT_CONFIG" || fatal "target account configuration failed; do not boot this incomplete installation"
+rm -f -- "$ACCOUNT_CONFIG"
 
 # -------------------------------------------------------------- bootloader
 KERNEL=$(basename "$(ls "$TARGET"/boot/vmlinuz-* | sort -V | tail -n 1)")
@@ -176,7 +187,7 @@ sync
 umount -R "$TARGET"
 echo "installer: done"
 
-whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot — NOVA OS will start by itself." 12 70 || true
+whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot — Sign in on tty1 as nova using your daily passphrase to start NOVA. Use the separate administrator on another console for maintenance." 12 70 || true
 if whiptail --title "NOVA OS Installer" --yesno "Reboot now?" 8 40; then
 	reboot
 fi

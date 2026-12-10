@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+.venv/
 
 # Production and TypeScript output
 dist/
@@ -36,3 +37,8 @@ out/
 # Python bytecode (ISO build sanity checks)
 __pycache__/
 *.pyc
+
+# Release private material must stay outside the repository (public PEMs are allowed).
+*-private.pem
+*.p12
+*.pfx
