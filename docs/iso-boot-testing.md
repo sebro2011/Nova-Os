@@ -1,8 +1,12 @@
 # GitHub-hosted ISO boot smoke tests
 
 This opt-in workflow boots the **existing, byte-for-byte unchanged release ISO**
-under QEMU on GitHub-hosted Ubuntu runners. It does not rebuild or publish an image,
-move a release tag, run the installer, attach a hard disk or expose a remote desktop.
+under QEMU on GitHub-hosted Ubuntu runners. Release-test mode does not rebuild or
+publish an image. Fresh-build mode (`test_after_build=true` in the build workflow)
+first creates an unpublished test image, then tests the same-run artifact with its
+recorded digest; see [the Firefox kiosk policy guide](firefox-kiosk-policy.md).
+Neither mode moves a release tag, runs the installer, attaches a hard disk or
+exposes a remote desktop.
 
 ## Run
 
@@ -63,8 +67,8 @@ specific Actions run and screenshots.
   the graphical session reaches Firefox but its first-run screen blocks the kiosk.
   This is not a successful NOVA desktop boot and not a kernel-boot failure claim.
 - Both jobs uploaded screenshots and diagnostics. Build/publish was skipped;
-  no release asset or tag was changed. No Firefox-policy fix or replacement ISO
-  has been made as part of this test.
+  no release asset or tag was changed. At the time of this initial test, no
+  Firefox-policy fix or replacement ISO had been made.
 - Artifact download hosts are inaccessible from the development sandbox, so a
   separate read-only diagnostic run recovered `result.json` and the last two OCR
   texts via GitHub check annotations:
@@ -82,6 +86,17 @@ gh workflow run build-live-iso.yml --ref arena/ef0ac968-nova-os \
 This mode only downloads the selected run's `nova-boot-*` artifacts on a runner
 and exposes compact result/OCR text in check annotations. Build and boot jobs are
 skipped. It does not post commit comments, expose a desktop, or publish assets.
+
+## Fixed test image
+
+The Firefox policy fix was subsequently built and tested in
+https://github.com/sebro2011/Nova-Os/actions/runs/48738117113 . **BIOS and UEFI
+both passed** desktop OCR at 60/90 seconds with the same new ISO digest
+`491f9ab13ad4a9594293b7592ef761819217375777b564669abb5bef4e41a0e2`.
+The final run succeeded on attempt 2 after retrying a pre-boot UEFI tooling-install
+failure; the already built ISO was reused. See [the policy guide](firefox-kiosk-policy.md#observed-fixed-image-result)
+for exact source, artifacts, failed preliminary build and validation limits.
+**This is an unpublished test artifact: public v2.0.0 still has the original ISO.**
 
 ## Still not covered
 

@@ -143,6 +143,9 @@ assert 'needs: build' in workflow and 'inputs.test_after_build' in workflow
 assert 'Test mode cannot publish a release' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
 assert 'out/image-source.json' in workflow
+image_step = workflow.split('      - name: Build the live ISO\n', 1)[1].split('      - name:', 1)[0]
+assert image_step.index('mkdir -p out') < image_step.index('sudo UBUNTU_SUITE=')
+assert "if: always() && steps.iso_build.outcome == 'success'" in workflow
 boot_workflow = (root / '.github/workflows/boot-test-iso.yml').read_text()
 assert 'name: ${{ inputs.artifact_name }}' in boot_workflow
 assert 'sha256sum --check' in boot_workflow

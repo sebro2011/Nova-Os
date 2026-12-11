@@ -52,5 +52,41 @@ are uploaded, and specifying `upload_release` in this mode fails before building
 The unchanged boot test still requires two consecutive desktop OCR captures; it
 does not dismiss Firefox dialogs or relax the desktop-readiness condition.
 
+## Observed fixed-image result
+
+Run: https://github.com/sebro2011/Nova-Os/actions/runs/48738117113 (attempt 2,
+final conclusion **success**).
+
+- Image/workflow source: `848268455548a17dcc84c5e8a65a3ac2df156934`.
+- Image SHA256: `491f9ab13ad4a9594293b7592ef761819217375777b564669abb5bef4e41a0e2`.
+- **BIOS: PASS**, KVM, desktop detected in the 60-second and 90-second frames.
+- **UEFI: PASS**, KVM/unsigned OVMF, desktop detected in the 60-second and
+  90-second frames.
+- Both final OCR pairs include Desktop, NOVA, Files, Notes and Terminal; no welcome
+  dialog was clicked or dismissed by the test. The acceptance predicate is unchanged.
+- Source checks, frontend verification and production build passed in the build job.
+  The local Python suite passed 103 tests; image configuration and diff checks passed.
+- `nova-os-live-iso` contains the new experimental ISO, checksum, package manifest
+  and `image-source.json`. `nova-boot-bios-48738117113` and
+  `nova-boot-uefi-48738117113` contain screenshots (including `desktop.png`), OCR
+  and results. Download these from the run's Artifacts section.
+- UEFI initially failed **before boot** during package/tool installation (apt exit
+  100). Rerunning failed jobs succeeded with the **same existing ISO artifact**;
+  the image was not rebuilt or altered for the retry.
+- An earlier run, https://github.com/sebro2011/Nova-Os/actions/runs/48737078242,
+  built an ISO but failed writing metadata to a sudo-created output directory,
+  so it did not run boot tests. The workflow now creates `out` as the runner user
+  before privileged image assembly and preserves a built image artifact even if a
+  later metadata step fails.
+
+The result/OCR was read through GitHub check annotations. Artifact download hosts
+remain unavailable from the sandbox: no local full-image rehash or visual screenshot
+inspection is claimed. Both VM jobs independently verified the exact image digest.
+
+**Public v2.0.0 is unchanged and still contains the older, blocked ISO.** The fix
+and workflow are on the working branch, not merged into main; the passing image is
+an unpublished Actions test artifact. No release/tag was created or replaced, no
+production signing key was added, and no signed updater bundle was published.
+
 Artifacts expire after 14 days. Boot tests remain graphical smoke tests, not
 installer, service/API, Secure Boot, hardware or daily-use certification.
