@@ -212,6 +212,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     # The test ISO puts the installer first. Explicitly activate
                     # the highlighted first entry instead of relying on GRUB's
                     # timeout/default handling in the hybrid firmware paths.
+                    qmp.key('home')
                     qmp.key('ret')
                 else:
                     qmp.key('home')

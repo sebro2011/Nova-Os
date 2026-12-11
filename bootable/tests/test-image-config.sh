@@ -46,7 +46,9 @@ assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
 assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
 assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'GRUB_DEFAULT=0' in builder
 assert 'INSTALL_TEST_KERNEL_ARG=nova.install.test=1' in builder
-assert "grep -qw 'nova.install.test=1' /proc/cmdline" in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
+install_script = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
+assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
+assert 'serial_note "disk selected: ${DISK:-empty}"' in install_script
 assert 'GRUB_TIMEOUT=30' in builder and 'set timeout=${GRUB_TIMEOUT}' in builder
 assert "grep -Fxq 'set default=0'" in builder
 assert "grep -Fxq 'set timeout=30'" in builder

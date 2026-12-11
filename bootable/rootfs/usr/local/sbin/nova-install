@@ -17,15 +17,19 @@ set -euo pipefail
 
 export DIALOGRC=/dev/null
 LOG=/var/log/nova-install.log
+TEST_SERIAL=0
 if grep -qw 'nova.install.test=1' /proc/cmdline && [[ -c /dev/ttyS0 && -w /dev/ttyS0 ]]; then
-	# Test-only diagnostics: mirror installer progress to the disposable VM's
-	# serial capture so failures after whiptail closes are still attributable.
-	exec > >(tee "$LOG" /dev/ttyS0) 2>&1
-else
-	exec > >(tee "$LOG") 2>&1
+	TEST_SERIAL=1
 fi
+serial_note() {
+	if [[ $TEST_SERIAL -eq 1 ]]; then
+		printf '[nova-install-test] %s\n' "$*" > /dev/ttyS0 || true
+	fi
+}
+exec > >(tee "$LOG") 2>&1
 
 fatal() {
+	serial_note "fatal: $*"
 	whiptail --title "NOVA OS Installer" --msgbox "ERROR: $*\n\nSee $LOG for details." 12 70 || true
 	exit 1
 }
@@ -40,6 +44,7 @@ done
 EFI=0
 if [[ -d /sys/firmware/efi ]]; then EFI=1; fi
 
+serial_note "installer started (EFI=$EFI)"
 if ! whiptail --title "NOVA OS Installer" --yesno "Welcome to the NOVA OS installer.\n\nThis will install NOVA OS on a disk of your choice and ERASE everything on it. Your existing OS will be destroyed.\n\nContinue?" 14 70; then
 	echo "aborted by user at welcome screen"
 	exit 0
@@ -47,6 +52,7 @@ fi
 
 # ---------------------------------------------------------------- disk menu
 mapfile -t DISKS < <(lsblk -dpno NAME,SIZE,MODEL | grep -E '^/dev/(sd|vd|xvd|nvme|mmcblk)' || true)
+serial_note "installable disks detected: ${DISKS[*]:-none}"
 [[ ${#DISKS[@]} -gt 0 ]] || fatal "no installable disks found (sdX/vdX/nvme/mmcblk)"
 
 MENU=()
@@ -55,13 +61,15 @@ for entry in "${DISKS[@]}"; do
 	desc=$(awk '{$1=""; sub(/^ +/,""); print}' <<< "$entry")
 	MENU+=("$name" "$desc")
 done
-DISK=$(whiptail --title "NOVA OS Installer" --menu "Choose the disk to install NOVA OS on.\nALL DATA ON IT WILL BE ERASED." 20 74 8 "${MENU[@]}" 3>&1 1>&2 2>&3) || { echo "aborted at disk menu"; exit 0; }
+DISK=$(whiptail --title "NOVA OS Installer" --menu "Choose the disk to install NOVA OS on.\nALL DATA ON IT WILL BE ERASED." 20 74 8 "${MENU[@]}" 3>&1 1>&2 2>&3) || { serial_note "aborted at disk menu"; echo "aborted at disk menu"; exit 0; }
+serial_note "disk selected: ${DISK:-empty}"
 [[ -b $DISK ]] || fatal "not a block device: $DISK"
 
 SIZE_BYTES=$(lsblk -dbno SIZE "$DISK")
 SIZE_GIB=$(( SIZE_BYTES / 1024 / 1024 / 1024 ))
 [[ $SIZE_GIB -ge 16 ]] || fatal "disk $DISK is only ${SIZE_GIB} GiB; need at least 16 GiB"
 
+serial_note "selected disk size: ${SIZE_GIB} GiB"
 if ! whiptail --title "NOVA OS Installer" --yesno "Really erase $DISK (~${SIZE_GIB} GiB)?\n\nEvery partition on it will be wiped. This cannot be undone." 12 70; then
 	echo "aborted at erase confirmation"
 	exit 0
