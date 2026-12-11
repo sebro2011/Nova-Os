@@ -47,7 +47,7 @@ def vm_command(iso, disk, work, evidence, firmware, optical):
                '-boot', 'order=d' if optical else 'order=c', '-nic', 'none',
                '-vga', 'std', '-display', 'none', '-monitor', 'none',
                '-serial', f'file:{evidence / "serial.log"}',
-               '-qmp', f'unix:{work / "qmp.sock"},server=on,wait=off', '-no-reboot']
+               '-qmp', f'unix:{work / "qmp.sock"},server=on,wait=off', '-no-reboot', '-S']
     if optical:
         command += ['-cdrom', str(iso)]
     if firmware == 'uefi':
@@ -64,6 +64,7 @@ class VM:
         self.passwords = passwords
         self.sensitive = False
         self.last_text = ''
+        self.menu_history = []
         self.counter = 0
         (work / 'qmp.sock').unlink(missing_ok=True)
         self.log = (out / 'qemu.log').open('ab')
@@ -77,6 +78,7 @@ class VM:
             time.sleep(.1)
         try:
             self.qmp = BOOT.QMP(work / 'qmp.sock')
+            self.qmp.execute('cont')
         except Exception:
             self.stop()
             raise
@@ -102,6 +104,8 @@ class VM:
         for password in self.passwords:
             text = text.replace(password, '<redacted>')
         self.last_text = '<credential/console OCR withheld>' if self.sensitive else text
+        if label == 'grub-live-menu' and text.strip():
+            self.menu_history = (self.menu_history + [text[:1500]])[-4:]
         if save:
             self.counter += 1
             stem = self.out / f'{self.counter:03d}-{label}'
@@ -117,11 +121,11 @@ class VM:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError('VM exited during ' + label)
-            text = self.screen(label)
+            text = self.screen(label, save=(label == 'grub-live-menu'))
             if predicate(text):
                 self.screen(label, save=True)
                 return
-            time.sleep(2)
+            time.sleep(.15 if label == 'grub-live-menu' else 2)
         self.screen(label + '-timeout', save=True)
         raise RuntimeError('Timed out at ' + label)
 
@@ -152,7 +156,9 @@ def run(args, result):
             shutil.copyfile('/usr/share/OVMF/OVMF_VARS_4M.fd', work / 'vars.fd')
         try:
             vm = VM(args.iso, disk, work, args.output, args.firmware, True, [daily, admin])
-            vm.wait('grub-live-menu', lambda t: 'nova os live' in t, 60)
+            vm.wait('grub-live-menu', lambda t: 'persistent' in t and 'install' in t and 'safe graphics' in t, 60)
+            vm.key('up')  # Cancel GRUB's countdown before selecting an entry.
+            vm.key('home')
             for _ in range(3):
                 vm.key('down')
             vm.key('ret')
@@ -249,6 +255,8 @@ def run(args, result):
         finally:
             if vm:
                 result['last_ocr'] = vm.last_text[:6000]
+                if vm.menu_history:
+                    result['boot_menu_ocr'] = vm.menu_history
                 vm.stop()
     result['disposable_disk_deleted'] = True
 
