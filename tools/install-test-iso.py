@@ -202,14 +202,14 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp = wait_for_qmp(work / 'qmp.sock', process)
                 run = InstallerRun(qmp, work, evidence)
 
-                # For the unpublished installer-test ISO the menu remains open
-                # for 30 seconds. Reset to the first entry and explicitly select
-                # entry 4, rather than racing the normal five-second live timeout.
+                # For the unpublished installer-test ISO, GRUB defaults to entry
+                # 4 and waits 30 seconds. Confirm that selection without changing
+                # it; regular ISOs use explicit menu navigation instead.
                 run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
-                if installer_default:
+                if not installer_default:
                     qmp.key('home')
-                for _ in range(3):
-                    qmp.key('down')
+                    for _ in range(3):
+                        qmp.key('down')
                 qmp.key('ret')
                 run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
                 # Whiptail defaults to No for this destructive confirmation.
