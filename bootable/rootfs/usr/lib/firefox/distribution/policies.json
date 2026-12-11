@@ -5,6 +5,10 @@
     "DontCheckDefaultBrowser": true,
     "DisableTelemetry": true,
     "DisableFirefoxStudies": true,
+    "SkipTermsOfUse": true,
+    "UserMessaging": {
+      "SkipOnboarding": true
+    },
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "Preferences": {

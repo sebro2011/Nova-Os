@@ -15,9 +15,15 @@ on:
         required: true
   workflow_call:
     inputs:
+      artifact_name:
+        description: Same-run ISO artifact (empty downloads a release)
+        type: string
+        required: false
+        default: ''
       release_tag:
         type: string
-        required: true
+        required: false
+        default: ''
       iso_sha256:
         type: string
         required: true
@@ -43,7 +49,8 @@ jobs:
           if [ -e /dev/kvm ]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
-      - name: Download and verify existing release ISO
+      - name: Download existing release ISO
+        if: inputs.artifact_name == ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -55,8 +62,24 @@ jobs:
           mkdir -p boot-evidence iso-download
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets > boot-evidence/release.json
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --pattern nova-os-live.iso.sha256 --dir iso-download
+      - name: Download fresh same-run test ISO
+        if: inputs.artifact_name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: iso-download
+      - name: Verify ISO digest and retain provenance
+        env:
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ISO_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || exit 1
+          mkdir -p boot-evidence
           printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
           cp iso-download/nova-os-live.iso.sha256 boot-evidence/published-checksum.txt
+          if [ -f iso-download/image-source.json ]; then
+            cp iso-download/image-source.json boot-evidence/image-source.json
+          fi
       - name: Boot unchanged ISO without a hard disk or network
         env:
           ISO_SHA256: ${{ inputs.iso_sha256 }}
@@ -77,7 +100,7 @@ jobs:
         run: |
           {
             echo '## ISO optical boot smoke test'
-            echo 'Evidence: VGA PNGs, OCR, QEMU/serial logs, release metadata and result.json.'
+            echo 'Evidence: VGA PNGs, OCR, QEMU/serial logs, image provenance and result.json.'
             echo 'Pass requires NOVA + Desktop + two app labels in two consecutive VGA captures.'
             echo 'OCR may false-negative: inspect images on failure. Serial log may be empty: the release does not enable a serial console.'
             echo 'No hard disk, networking, installer execution or release modifications. UEFI uses unsigned OVMF (not Secure Boot).'

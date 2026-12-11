@@ -14,6 +14,11 @@ name: Build NOVA OS Live ISO
 on:
   workflow_dispatch:
     inputs:
+      test_after_build:
+        description: 'Boot-test the fresh build in BIOS and UEFI without publishing a release'
+        required: false
+        default: false
+        type: boolean
       boot_diagnostics_run:
         description: 'Read-only: inspect boot artifacts from this run ID instead of building/testing'
         required: false
@@ -95,10 +100,27 @@ jobs:
       release_tag: ${{ inputs.boot_test_release }}
       iso_sha256: ${{ inputs.boot_test_sha256 }}
 
+  boot-built-iso:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && needs.build.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/boot-test-iso.yml
+    with:
+      artifact_name: nova-os-live-iso
+      iso_sha256: ${{ needs.build.outputs.iso_sha256 }}
+
   build:
+    outputs:
+      iso_sha256: ${{ steps.provenance.outputs.iso_sha256 }}
     if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '')
     runs-on: ubuntu-24.04
     steps:
+      - name: Prevent publishing in fresh test mode
+        if: inputs.test_after_build
+        env:
+          UPLOAD_RELEASE: ${{ inputs.upload_release }}
+        run: '[[ -z "$UPLOAD_RELEASE" ]] || { echo "Test mode cannot publish a release" >&2; exit 1; }'
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref || github.ref }}
@@ -164,6 +186,23 @@ jobs:
             exit "$code"
           fi
 
+      - name: Record fresh image checksum and source provenance
+        id: provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          with Path('out/nova-os-live.iso').open('rb') as source:
+              digest = hashlib.file_digest(source, 'sha256').hexdigest()
+          data = {'iso_sha256': digest,
+                  'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                  'workflow_commit': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID']}
+          Path('out/image-source.json').write_text(json.dumps(data, indent=2) + '\n')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('iso_sha256=' + digest + '\n')
+          print('::notice title=Built ISO provenance::' + json.dumps(data))
+          PY
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -177,7 +216,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nova-os-live-iso
-          path: out/nova-os-live.iso*
+          path: |
+            out/nova-os-live.iso*
+            out/image-source.json
           retention-days: 14
 
       - name: Attach ISO to a GitHub Release (tags only)

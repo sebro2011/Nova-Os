@@ -1,0 +1,56 @@
+# Firefox first-run policy for the NOVA kiosk
+
+The original v2.0.0 ISO reaches Firefox but its Terms of Use welcome blocks the
+NOVA desktop in both BIOS and UEFI QEMU tests. `OverrideFirstRunPage: ""` alone
+does not suppress the newer separate Terms of Use prompt.
+
+The managed image policy now adds:
+
+```json
+{
+  "SkipTermsOfUse": true,
+  "UserMessaging": { "SkipOnboarding": true }
+}
+```
+
+These are Mozilla's documented enterprise policies, not fake profile consent
+files, click automation or sandbox bypasses. `SkipTermsOfUse` is supported from
+Firefox 138 / ESR 140. Existing telemetry/studies disabling and the empty
+first-run/post-update URLs remain. Firefox still runs as the unprivileged kiosk
+user, and the content sandbox is unchanged. The build checks the installed policy
+again after package installation so a replaced/missing policy fails the build.
+
+**Distribution/terms responsibility:** Mozilla documents `SkipTermsOfUse` as a
+representation that the deploying administrator accepts, and is authorized to
+accept, Firefox's Terms of Use on behalf of people given access to that browser.
+Image distributors must review the current terms/privacy notice and their authority
+before distributing this managed kiosk policy; the policy does not remove those
+terms or make NOVA a Mozilla-endorsed product. The test build is not a new public
+release and does not replace v2.0.0 assets.
+
+References (read via the GitHub API):
+
+- https://github.com/mozilla/policy-templates/blob/master/docs/index.md#skiptermsofuse
+- https://github.com/mozilla/policy-templates/blob/master/docs/index.md#usermessaging
+- https://github.com/mozilla-firefox/firefox/blob/main/browser/components/enterprisepolicies/Policies.sys.mjs
+
+## Validate
+
+Run `bash bootable/tests/test-image-config.sh` and the Python test suite for
+source checks. For actual behavior, dispatch a fresh build plus boot test:
+
+```sh
+gh workflow run build-live-iso.yml --ref arena/ef0ac968-nova-os \
+  -f test_after_build=true
+```
+
+Leave `source_ref` and `upload_release` empty. The build checks out the selected
+workflow commit, records the exact source SHA and ISO digest in `image-source.json`,
+uploads `nova-os-live-iso`, then boots that same artifact in BIOS and UEFI. Each VM
+independently checks the build job's SHA256 output before booting. No release assets
+are uploaded, and specifying `upload_release` in this mode fails before building.
+The unchanged boot test still requires two consecutive desktop OCR captures; it
+does not dismiss Firefox dialogs or relax the desktop-readiness condition.
+
+Artifacts expire after 14 days. Boot tests remain graphical smoke tests, not
+installer, service/API, Secure Boot, hardware or daily-use certification.
