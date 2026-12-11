@@ -182,6 +182,7 @@ assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
 assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test
 assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
 assert "'-boot', 'once=d,order=c'" in installer_test
+assert 'first GRUB entry' in installer_test and 'if installer_default:' in installer_test
 assert "qmp.key('home')" in installer_test and "range(3)" in installer_test
 assert 'login, reboot and file persistence' in workflow
 assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test

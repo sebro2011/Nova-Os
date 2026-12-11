@@ -205,13 +205,14 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run = InstallerRun(qmp, work, evidence)
 
                 # For the unpublished installer-test ISO, the installer is the
-                # first GRUB entry and the numeric default is zero. Leave the
-                # menu untouched; regular ISOs use explicit menu navigation.
+                # first GRUB entry. The test path explicitly activates it;
+                # regular ISOs use explicit menu navigation to the last entry.
                 run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
                 if installer_default:
-                    # Leave GRUB untouched: the test ISO's named default is the
-                    # installer entry, and its 30-second timeout will select it.
-                    pass
+                    # The test ISO puts the installer first. Explicitly activate
+                    # the highlighted first entry instead of relying on GRUB's
+                    # timeout/default handling in the hybrid firmware paths.
+                    qmp.key('ret')
                 else:
                     qmp.key('home')
                     for _ in range(3):
