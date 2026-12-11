@@ -134,6 +134,7 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
+          import re
           for result in sorted(Path('evidence').glob('**/result.json')):
               text = result.read_text()
               ocr = result.parent / 'ocr.log'
@@ -143,7 +144,11 @@ jobs:
                   text += '\n' + frame.name + '\n' + frame.read_text()[:800]
               serial = result.parent / 'serial.log'
               if serial.exists():
-                  text += '\nInstaller serial tail:\n' + serial.read_text(errors='replace')[-3500:]
+                  serial_text = serial.read_text(errors='replace')
+                  serial_text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', ' ', serial_text)
+                  serial_text = re.sub(r'\x1b\].*?(?:\x07|\x1b\\)', ' ', serial_text, flags=re.S)
+                  serial_text = re.sub(r'[\x00-\x1f]+', ' ', serial_text)
+                  text += '\nInstaller serial text:\n' + ' '.join(serial_text.split())[-3500:]
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
           PY

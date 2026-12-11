@@ -26,7 +26,12 @@ serial_note() {
 		printf '[nova-install-test] %s\n' "$*" > /dev/ttyS0 || true
 	fi
 }
-exec > >(tee "$LOG") 2>&1
+if [[ $TEST_SERIAL -eq 1 ]]; then
+	# Keep test-only curses output in the runner evidence alongside breadcrumbs.
+	exec > >(tee "$LOG" /dev/ttyS0) 2>&1
+else
+	exec > >(tee "$LOG") 2>&1
+fi
 
 fatal() {
 	serial_note "fatal: $*"

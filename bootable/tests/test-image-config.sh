@@ -178,7 +178,7 @@ assert 'qemu-system-x86 qemu-utils ovmf' in workflow
 assert 'Prevent publishing in fresh test mode' in workflow
 assert 'installer-diagnostics:' in workflow and 'inputs.installer_diagnostics_run' in workflow
 assert "glob('**/result.json')" in workflow and 'Final OCR frames' in workflow
-assert "serial = result.parent / 'serial.log'" in workflow and 'Installer serial tail' in workflow
+assert "serial = result.parent / 'serial.log'" in workflow and 'Installer serial text' in workflow
 installer_test = (root / 'tools/install-test-iso.py').read_text()
 assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
 assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test
