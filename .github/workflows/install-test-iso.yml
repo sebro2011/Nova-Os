@@ -1,0 +1,89 @@
+name: NOVA disposable-disk installer test
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing ISO release (never modified)'
+        type: string
+        default: v2.0.1
+        required: true
+      iso_sha256:
+        description: 'Trusted expected ISO SHA256'
+        type: string
+        default: e8abf290c19b025b084206943cfe82f7d874d47ddf820bb1965fd1e3cfcff031
+        required: true
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      iso_sha256:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Disposable installation (${{ matrix.firmware }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host VM tooling (no host disk operations)
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr python3-pil
+          if [ -e /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+      - name: Fetch and verify unchanged release ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || exit 1
+          [[ "$ISO_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || exit 1
+          mkdir -p iso-download install-evidence
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets > install-evidence/release.json
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --dir iso-download
+          printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
+      - name: Real installer, password login, guest reboot and file persistence
+        env:
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          # No sudo here: all partition/mkfs/install actions happen INSIDE QEMU.
+          python3 tools/test-installed-iso.py --iso iso-download/nova-os-live.iso \
+            --sha256 "$ISO_SHA256" --firmware "$FIRMWARE" --output install-evidence
+      - name: Upload non-secret diagnostics only (never disks/profiles/credentials)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-install-${{ matrix.firmware }}-${{ github.run_id }}
+          path: install-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Summarize bounded scope
+        if: always()
+        run: |
+          {
+            echo '## Disposable virtual disk installation test'
+            echo 'Only a new temporary 24 GiB qcow2 was exposed to the guest. No host device passthrough, shares or networking.'
+            echo 'Random disposable credentials are never stored; credential-entry screenshots are suppressed.'
+            echo 'Checks: actual interactive installer; disk-only login; wrong-password rejection; desktop; write+sync; admin sudo reboot; login+desktop; persisted file content.'
+            echo 'No real-hardware, service/API, encryption, Secure Boot or general daily-use certification.'
+            if [ -f install-evidence/result.json ]; then
+              echo '```json'
+              cat install-evidence/result.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

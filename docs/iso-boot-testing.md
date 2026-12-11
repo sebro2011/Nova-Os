@@ -96,7 +96,12 @@ both passed** desktop OCR at 60/90 seconds with the same new ISO digest
 The final run succeeded on attempt 2 after retrying a pre-boot UEFI tooling-install
 failure; the already built ISO was reused. See [the policy guide](firefox-kiosk-policy.md#observed-fixed-image-result)
 for exact source, artifacts, failed preliminary build and validation limits.
-**This is an unpublished test artifact: public v2.0.0 still has the original ISO.**
+That run tested an unpublished artifact. The fix was later merged and
+[v2.0.1](https://github.com/sebro2011/Nova-Os/releases/tag/v2.0.1) publicly released
+as an unsigned experimental prerelease. Its exact merged image passed BIOS and
+UEFI smoke tests in [run 48744207488](https://github.com/sebro2011/Nova-Os/actions/runs/48744207488).
+Public v2.0.0 still has the original ISO. These live-image checks do not establish
+installer or installed-system behavior; see [the disposable disk test](installed-system-testing.md).
 
 ## Still not covered
 

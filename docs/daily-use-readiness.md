@@ -1,14 +1,20 @@
 # Daily-use readiness — engineering status, not a release certification
 
 This branch is a work in progress. Do not replace a primary operating system
-based only on automated source tests. ISO build, VM boots, and real hardware
-validation remain deferred. No Windows/macOS feature-parity claim is made.
+based only on automated source tests. v2.0.1 is publicly available as an unsigned
+experimental prerelease, built from merged commit
+`92db407017ef57561ecc03acf5227c810e9aeee5`. Its BIOS and UEFI live-desktop
+smoke tests passed in [run 48744207488](https://github.com/sebro2011/Nova-Os/actions/runs/48744207488).
+This does not establish installed-system or real-hardware readiness. Disposable-disk
+installer/login/reboot/persistence tests are now authorized; see
+[the test guide](installed-system-testing.md) for actual run status.
+No Windows/macOS feature-parity claim is made.
 
 ## Implemented in this working tree
 
 | Area | Implementation | Remaining validation / limitations |
 | --- | --- | --- |
-| Base | Ubuntu Noble, maintained generic kernel/firmware, native Firefox | Build + BIOS/UEFI boots + graphics/network/audio/suspend |
+| Base | Ubuntu Noble, maintained generic kernel/firmware, native Firefox | Live ISO BIOS/UEFI smoke PASS; installed boot and real graphics/network/audio/suspend remain separate |
 | Personal files | Six scoped roots, text save/conflicts, upload/download, Disk Trash/Restore | systemd namespace, native app interoperability, persistence; no arbitrary Home/USB |
 | Linux apps | Curated Flatpak install/open/remove/update; optional update policy | Real desktop/portal/Flathub and persistent reboot tests |
 | Interface updates | Protocol-v2 job bridge, pinned-key RSA signed manifests, size/digest checks, journalled recovery, numeric downgrade refusal | Production trust key/secret provisioning and rotation, actual power-loss/boot tests, real signed release; no browser health watchdog |
@@ -101,8 +107,9 @@ all resource abuse. Non-PTY commands requiring passwords/stdin will not work.
 - Validate journalled directory/version recovery across real crashes and boot,
   filesystem/inode semantics and disk-full conditions. Current recovery is not
   a full A/B OS or an automatic browser-health rollback system.
-- Build and boot the image, verify installed login/PAM/admin sudo, fixed privilege
-  boundaries, and recovery. This requires revisiting the user's deferred test gate.
+- Live ISO build and BIOS/UEFI desktop smoke tests have passed. Verify installed
+  login/PAM/admin sudo, fixed privilege boundaries and recovery. The user has now
+  authorized disposable virtual-disk installer tests, not actual user-disk actions.
 - Real filesystem/native-app data backup and restore (not only browser JSON),
   with disk-full/interruption handling and a verified recovery copy.
 

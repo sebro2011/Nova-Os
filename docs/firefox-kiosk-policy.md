@@ -96,10 +96,15 @@ The result/OCR was read through GitHub check annotations. Artifact download host
 remain unavailable from the sandbox: no local full-image rehash or visual screenshot
 inspection is claimed. Both VM jobs independently verified the exact image digest.
 
-**Public v2.0.0 is unchanged and still contains the older, blocked ISO.** The fix
-and workflow are on the working branch, not merged into main; the passing image is
-an unpublished Actions test artifact. No release/tag was created or replaced, no
-production signing key was added, and no signed updater bundle was published.
+**Public v2.0.0 is unchanged and still contains the older, blocked ISO.** This
+section records an earlier test artifact. The fix/workflows were subsequently
+merged via PRs #30/#31 and published in the unsigned experimental
+[v2.0.1 prerelease](https://github.com/sebro2011/Nova-Os/releases/tag/v2.0.1).
+Its exact merged source `92db407017ef57561ecc03acf5227c810e9aeee5` passed
+BIOS (30/60s) and UEFI (60/90s) live-desktop checks in
+[run 48744207488](https://github.com/sebro2011/Nova-Os/actions/runs/48744207488),
+with ISO SHA256 `e8abf290c19b025b084206943cfe82f7d874d47ddf820bb1965fd1e3cfcff031`.
+No production signing key was added and no signed updater bundle was published.
 
 Artifacts expire after 14 days. Boot tests remain graphical smoke tests, not
 installer, service/API, Secure Boot, hardware or daily-use certification.

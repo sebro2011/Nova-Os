@@ -14,6 +14,11 @@ name: Build NOVA OS Live ISO
 on:
   workflow_dispatch:
     inputs:
+      installer_test_only:
+        description: 'Only test an existing ISO installer on a NEW disposable VM disk (uses boot_test_release/sha256)'
+        required: false
+        default: false
+        type: boolean
       publish_tested_release:
         description: 'After both boot tests pass, attach ISO to this existing draft release (full source SHA must match)'
         required: false
@@ -63,6 +68,15 @@ permissions:
   pull-requests: write
 
 jobs:
+  installer-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_test_only
+    permissions:
+      contents: read
+    uses: ./.github/workflows/install-test-iso.yml
+    with:
+      release_tag: ${{ inputs.boot_test_release }}
+      iso_sha256: ${{ inputs.boot_test_sha256 }}
+
   boot-diagnostics:
     if: github.event_name == 'workflow_dispatch' && inputs.boot_diagnostics_run != ''
     runs-on: ubuntu-24.04
@@ -160,7 +174,7 @@ jobs:
   build:
     outputs:
       iso_sha256: ${{ steps.provenance.outputs.iso_sha256 }}
-    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '')
+    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && !inputs.installer_test_only && inputs.boot_diagnostics_run == '')
     runs-on: ubuntu-24.04
     steps:
       - name: Prevent publishing in fresh test mode
