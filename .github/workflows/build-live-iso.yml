@@ -39,6 +39,11 @@ on:
         required: false
         default: ''
         type: string
+      installer_test_image_run:
+        description: 'Install an ISO artifact from a previous build run ID (reuses ISO, still creates new disposable disks)'
+        required: false
+        default: ''
+        type: string
       boot_test_only:
         description: 'Only boot-test an existing release (skip ISO build and publishing)'
         required: false
@@ -134,6 +139,9 @@ jobs:
               ocr = result.parent / 'ocr.log'
               if ocr.exists():
                   text += '\nOCR tail:\n' + ocr.read_text()[-10000:]
+              qemu = result.parent / 'qemu.log'
+              if qemu.exists():
+                  text += '\nQEMU log tail:\n' + qemu.read_text(errors='replace')[-8000:]
               for frame in sorted(result.parent.glob('stage-*.txt'))[-3:]:
                   text += '\n' + frame.name + '\n' + frame.read_text()[:4000]
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
@@ -161,7 +169,9 @@ jobs:
 
   install-built-iso:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.test_install_after_build && needs.build.result == 'success'
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' &&
+      ((inputs.test_install_after_build && needs.build.result == 'success') || inputs.installer_test_image_run != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -170,22 +180,56 @@ jobs:
         firmware: [bios, uefi]
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - name: Install VM and OCR tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr python3-pil acl
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr python3-pil acl
           if [ -e /dev/kvm ]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
-      - uses: actions/download-artifact@v4
+      - name: Download ISO from this build
+        if: inputs.installer_test_image_run == ''
+        uses: actions/download-artifact@v4
         with:
           name: nova-os-live-iso
           path: iso-download
+      - name: Validate previous run ID
+        if: inputs.installer_test_image_run != ''
+        env:
+          IMAGE_RUN_ID: ${{ inputs.installer_test_image_run }}
+        run: '[[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ ]]'
+      - name: Download ISO from previous build
+        if: inputs.installer_test_image_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_test_image_run }}
+          name: nova-os-live-iso
+          path: iso-download
+      - name: Verify ISO artifact provenance and digest
+        id: verify_iso
+        env:
+          IMAGE_RUN_ID: ${{ inputs.installer_test_image_run || github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          source = json.loads(Path('iso-download/image-source.json').read_text())
+          assert str(source['run_id']) == os.environ['IMAGE_RUN_ID'], 'Artifact run ID does not match requested build'
+          with Path('iso-download/nova-os-live.iso').open('rb') as image:
+              digest = hashlib.file_digest(image, 'sha256').hexdigest()
+          assert digest == source['iso_sha256'], 'ISO digest does not match artifact provenance'
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('sha256=' + digest + '\n')
+          print('Verified ISO provenance:', json.dumps(source))
+          PY
       - name: Install into disposable disk and verify login, reboot, persistence
         env:
-          ISO_SHA256: ${{ needs.build.outputs.iso_sha256 }}
+          ISO_SHA256: ${{ steps.verify_iso.outputs.sha256 }}
           FIRMWARE: ${{ matrix.firmware }}
         run: |
           python3 tools/install-test-iso.py --iso iso-download/nova-os-live.iso \
@@ -261,7 +305,7 @@ jobs:
   build:
     outputs:
       iso_sha256: ${{ steps.provenance.outputs.iso_sha256 }}
-    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '' && inputs.installer_diagnostics_run == '')
+    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '' && inputs.installer_diagnostics_run == '' && inputs.installer_test_image_run == '')
     runs-on: ubuntu-24.04
     steps:
       - name: Prevent publishing in fresh test mode

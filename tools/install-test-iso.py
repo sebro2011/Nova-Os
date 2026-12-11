@@ -307,16 +307,18 @@ def main():
         raise SystemExit('ISO digest mismatch; refusing to boot')
     try:
         run_test(iso, actual, args.firmware, evidence, args.timeout)
-    except Exception:
+    except Exception as error:
         result_path = evidence / 'result.json'
         if result_path.exists():
             result = json.loads(result_path.read_text())
         else:
-            result = {'firmware': args.firmware, 'iso_sha256': actual,
-                      'error': 'VM test failed before the result report was written'}
+            result = {'firmware': args.firmware, 'iso_sha256': actual}
         result['iso_sha256'] = actual
+        result['error'] = str(error)
         result['failed'] = True
         result_path.write_text(json.dumps(result, indent=2) + '\n')
+        escaped = str(error).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print(f'::error title={args.firmware} installer VM failure::{escaped}', flush=True)
         raise
 
 

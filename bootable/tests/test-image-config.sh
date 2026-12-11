@@ -155,7 +155,9 @@ assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
 assert 'Test mode cannot publish a release' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
 assert 'test_install_after_build' in workflow and 'install-built-iso:' in workflow
+assert 'installer_test_image_run' in workflow and 'Verify ISO artifact provenance and digest' in workflow
 assert 'firmware: [bios, uefi]' in workflow and 'timeout-minutes: 60' in workflow
+assert 'qemu-system-x86 qemu-utils ovmf' in workflow
 assert 'Prevent publishing in fresh test mode' in workflow
 assert 'installer-diagnostics:' in workflow and 'inputs.installer_diagnostics_run' in workflow
 assert "glob('**/result.json')" in workflow and 'OCR tail' in workflow
