@@ -103,7 +103,17 @@ class VM:
                               check=True, capture_output=True, text=True, timeout=20).stdout
         for password in self.passwords:
             text = text.replace(password, '<redacted>')
-        self.last_text = '<credential/console OCR withheld>' if self.sensitive else text
+        if self.sensitive:
+            # Retain only fixed public prompt labels, never OCR-derived values.
+            labels = ('administrator username', 'daily nova login passphrase',
+                      'repeat passphrase', 'separate administrator passphrase',
+                      'passphrases did not match', 'use a passphrase', 'account setup failed',
+                      'final check', 'installed to', 'login:', 'password:', 'login incorrect',
+                      'nova@nova-os', 'vmadmin@nova-os', 'password for vmadmin')
+            self.last_text = 'Credential/console OCR withheld; labels: ' + ', '.join(
+                label for label in labels if label in text.lower())
+        else:
+            self.last_text = text
         if label == 'grub-live-menu' and text.strip():
             self.menu_history = (self.menu_history + [text[:1500]])[-4:]
         if save:
@@ -186,7 +196,9 @@ def run(args, result):
             vm.wait('installer-welcome', lambda t: 'installer' in t and 'continue' in t, 240)
             vm.key('left')  # whiptail defaults to No; deliberately select Yes.
             vm.key('ret')
-            vm.wait('disk-menu', lambda t: '/dev/vda' in t and 'choose' in t)
+            # OCR commonly omits whiptail's inverse-video selected row. The VM
+            # has exactly one disk; the NEXT plain-text erase prompt must name vda.
+            vm.wait('disk-menu', lambda t: 'choose the disk' in t and 'all data' in t)
             vm.key('ret')
             vm.wait('erase-confirmation', lambda t: 'really erase' in t and '/dev/vda' in t)
             vm.key('left')

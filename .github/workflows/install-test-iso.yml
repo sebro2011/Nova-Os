@@ -15,6 +15,10 @@ on:
         required: true
   workflow_call:
     inputs:
+      artifact_run_id:
+        type: string
+        required: false
+        default: ''
       artifact_name:
         type: string
         required: false
@@ -29,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   install:
@@ -62,12 +67,19 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets > install-evidence/release.json
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --dir iso-download
           printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
-      - name: Download fresh same-run test image
+      - name: Validate artifact run ID
+        if: inputs.artifact_run_id != ''
+        env:
+          RUN_ID: ${{ inputs.artifact_run_id }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
+      - name: Download fresh or previously built test image
         if: inputs.artifact_name != ''
         uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}
           path: iso-download
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
       - name: Verify selected image and retain source provenance
         env:
           ISO_SHA256: ${{ inputs.iso_sha256 }}

@@ -3,6 +3,11 @@ name: NOVA ISO boot smoke test
 on:
   workflow_dispatch:
     inputs:
+      installer_artifact_run:
+        description: 'Instead of live boot: test disposable-disk installation of this run''s ISO artifact (expected digest required)'
+        type: string
+        default: ''
+        required: false
       release_tag:
         description: 'Existing release ISO to test (never rebuilt or replaced)'
         type: string
@@ -15,6 +20,10 @@ on:
         required: true
   workflow_call:
     inputs:
+      installer_artifact_run:
+        type: string
+        required: false
+        default: ''
       artifact_name:
         description: Same-run ISO artifact (empty downloads a release)
         type: string
@@ -30,9 +39,19 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  installed-disk-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_artifact_run != ''
+    uses: ./.github/workflows/install-test-iso.yml
+    with:
+      artifact_name: nova-os-live-iso
+      artifact_run_id: ${{ inputs.installer_artifact_run }}
+      iso_sha256: ${{ inputs.iso_sha256 }}
+
   boot:
+    if: inputs.installer_artifact_run == ''
     name: Optical boot (${{ matrix.firmware }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
