@@ -135,16 +135,17 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || exit 1
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" > /tmp/draft-release.json
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,tagName,targetCommitish > /tmp/draft-release.json
           python3 - <<'PYCODE'
           import hashlib, json, os, re
           from pathlib import Path
           release = json.loads(Path('/tmp/draft-release.json').read_text())
           source = json.loads(Path('tested-iso/image-source.json').read_text())
-          assert release['draft'] is True, 'Only an existing draft may receive the tested image'
-          assert release['tag_name'] == os.environ['RELEASE_TAG']
-          assert re.fullmatch('[0-9a-f]{40}', release['target_commitish']), 'Draft must target a full immutable commit SHA'
-          assert release['target_commitish'] == source['source_commit'], 'Release/source commit mismatch'
+          assert release['isDraft'] is True, 'Only an existing draft may receive the tested image'
+          assert release['tagName'] == os.environ['RELEASE_TAG']
+          assert re.fullmatch('[0-9a-f]{40}', release['targetCommitish']), 'Draft must target a full immutable commit SHA'
+          assert release['targetCommitish'] == source['source_commit'], 'Release/source commit mismatch'
           assert source['run_id'] == os.environ['GITHUB_RUN_ID'], 'Artifact must come from this run'
           with Path('tested-iso/nova-os-live.iso').open('rb') as image:
               digest = hashlib.file_digest(image, 'sha256').hexdigest()
