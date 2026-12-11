@@ -121,9 +121,21 @@ class VM:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 raise RuntimeError('VM exited during ' + label)
-            text = self.screen(label, save=(label == 'grub-live-menu'))
+            menu = label == 'grub-live-menu'
+            # OCR can take longer than GRUB's five-second timeout. Freeze guest
+            # time while reading this menu, then immediately cancel its countdown.
+            if menu:
+                self.qmp.execute('stop')
+            try:
+                text = self.screen(label, save=menu)
+            finally:
+                if menu:
+                    self.qmp.execute('cont')
             if predicate(text):
-                self.screen(label, save=True)
+                if menu:
+                    self.key('up')
+                else:
+                    self.screen(label, save=True)
                 return
             time.sleep(.15 if label == 'grub-live-menu' else 2)
         self.screen(label + '-timeout', save=True)
@@ -161,6 +173,7 @@ def run(args, result):
             vm.key('home')
             for _ in range(3):
                 vm.key('down')
+            vm.screen('selected-installer-menu', save=True)
             vm.key('ret')
             vm.wait('installer-welcome', lambda t: 'installer' in t and 'continue' in t, 240)
             vm.key('left')  # whiptail defaults to No; deliberately select Yes.

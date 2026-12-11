@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 SPEC = importlib.util.spec_from_file_location('installed_smoke', Path(__file__).resolve().parents[2] / 'tools/test-installed-iso.py')
 TEST = importlib.util.module_from_spec(SPEC)
@@ -17,6 +18,18 @@ class DisposableVMTests(unittest.TestCase):
             self.assertIsInstance(TEST.keycode(char), str)
         with self.assertRaises(ValueError):
             TEST.keycode('\x1b')
+
+    def test_grub_timer_paused_for_ocr_without_duplicate_capture(self):
+        vm = TEST.VM.__new__(TEST.VM)
+        vm.process = Mock()
+        vm.process.poll.return_value = None
+        vm.qmp = Mock()
+        vm.screen = Mock(return_value='persistent install safe graphics')
+        vm.key = Mock()
+        vm.wait('grub-live-menu', lambda text: 'install' in text)
+        vm.screen.assert_called_once_with('grub-live-menu', save=True)
+        self.assertEqual([call.args for call in vm.qmp.execute.call_args_list], [('stop',), ('cont',)])
+        vm.key.assert_called_once_with('up')
 
     def test_no_host_disk_or_shared_network(self):
         with tempfile.TemporaryDirectory() as directory:
