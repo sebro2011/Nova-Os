@@ -381,7 +381,7 @@ jobs:
           # Later provenance metadata must be writable without privileged Python.
           mkdir -p out
           set +e
-          sudo UBUNTU_SUITE=noble NOVA_INSTALLER_TEST_DEFAULT="$NOVA_INSTALLER_TEST_DEFAULT" \\
+          sudo UBUNTU_SUITE=noble NOVA_INSTALLER_TEST_DEFAULT="$NOVA_INSTALLER_TEST_DEFAULT" \
             SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
           code=$?
           tail -n 120 /tmp/iso-build.log
