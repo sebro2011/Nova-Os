@@ -14,8 +14,13 @@ name: Build NOVA OS Live ISO
 on:
   workflow_dispatch:
     inputs:
+      publish_tested_release:
+        description: 'After both boot tests pass, attach ISO to this existing draft release (full source SHA must match)'
+        required: false
+        default: ''
+        type: string
       test_after_build:
-        description: 'Boot-test the fresh build in BIOS and UEFI without publishing a release'
+        description: 'Boot-test the fresh build in BIOS and UEFI (no publishing unless explicitly requested)'
         required: false
         default: false
         type: boolean
@@ -109,6 +114,47 @@ jobs:
     with:
       artifact_name: nova-os-live-iso
       iso_sha256: ${{ needs.build.outputs.iso_sha256 }}
+
+  publish-tested-iso:
+    needs: [build, boot-built-iso]
+    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && inputs.publish_tested_release != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nova-os-live-iso
+          path: tested-iso
+      - name: Verify draft release target and tested image before uploading
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.publish_tested_release }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.iso_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || exit 1
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" > /tmp/draft-release.json
+          python3 - <<'PYCODE'
+          import hashlib, json, os, re
+          from pathlib import Path
+          release = json.loads(Path('/tmp/draft-release.json').read_text())
+          source = json.loads(Path('tested-iso/image-source.json').read_text())
+          assert release['draft'] is True, 'Only an existing draft may receive the tested image'
+          assert release['tag_name'] == os.environ['RELEASE_TAG']
+          assert re.fullmatch('[0-9a-f]{40}', release['target_commitish']), 'Draft must target a full immutable commit SHA'
+          assert release['target_commitish'] == source['source_commit'], 'Release/source commit mismatch'
+          assert source['run_id'] == os.environ['GITHUB_RUN_ID'], 'Artifact must come from this run'
+          with Path('tested-iso/nova-os-live.iso').open('rb') as image:
+              digest = hashlib.file_digest(image, 'sha256').hexdigest()
+          assert digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST'], 'Tested ISO digest mismatch'
+          print('::notice title=Verified tested release ISO::' + json.dumps(source))
+          PYCODE
+          # Do not clobber assets and do not publish the draft automatically.
+          gh release upload "$RELEASE_TAG" tested-iso/nova-os-live.iso \
+            tested-iso/nova-os-live.iso.sha256 tested-iso/nova-os-live.iso.manifest \
+            tested-iso/image-source.json --repo "$GITHUB_REPOSITORY"
 
   build:
     outputs:

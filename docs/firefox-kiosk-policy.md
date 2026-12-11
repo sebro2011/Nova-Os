@@ -52,6 +52,19 @@ are uploaded, and specifying `upload_release` in this mode fails before building
 The unchanged boot test still requires two consecutive desktop OCR captures; it
 does not dismiss Firefox dialogs or relax the desktop-readiness condition.
 
+## Gated release attachment
+
+For an explicitly authorized release, create an existing **draft** with a full
+40-character commit SHA as its target, then dispatch the workflow with
+`test_after_build=true`, `source_ref=<that-SHA>` and
+`publish_tested_release=<draft-tag>`. Leave `upload_release` empty. Only after
+both BIOS and UEFI jobs pass does a separate publication job download the same
+run's ISO, rehash it, compare its provenance to the exact draft target and build
+job digest, and attach its ISO/checksum/manifest/provenance without clobbering any
+assets. The draft is not automatically made public; notes and evidence must be
+reviewed before explicitly publishing it. Ordinary test-only dispatches still
+publish nothing, and the existing signed updater gate is unchanged.
+
 ## Observed fixed-image result
 
 Run: https://github.com/sebro2011/Nova-Os/actions/runs/48738117113 (attempt 2,

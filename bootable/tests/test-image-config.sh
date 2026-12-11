@@ -140,6 +140,11 @@ assert 'ref: ${{ inputs.source_ref || github.ref }}' in workflow
 assert 'Release/source commit mismatch; refusing upload' in workflow
 assert 'gh release upload "$RELEASE_TAG"' in workflow
 assert 'needs: build' in workflow and 'inputs.test_after_build' in workflow
+assert 'needs: [build, boot-built-iso]' in workflow
+assert "release['draft'] is True" in workflow
+assert "release['target_commitish'] == source['source_commit']" in workflow
+assert "digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST']" in workflow
+assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
 assert 'Test mode cannot publish a release' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
 assert 'out/image-source.json' in workflow
