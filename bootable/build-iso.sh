@@ -337,14 +337,25 @@ GRUB_DEFAULT=nova-live
 GRUB_TIMEOUT=5
 INSTALL_TEST_KERNEL_ARG=
 if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
-	GRUB_DEFAULT=nova-installer
+	# GRUB's first entry is the explicit, verified test target. A named default
+	# proved unreliable in the runner's hybrid BIOS/UEFI boot paths.
+	GRUB_DEFAULT=0
 	GRUB_TIMEOUT=30
 	INSTALL_TEST_KERNEL_ARG=nova.install.test=1
 fi
 cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
 set default=${GRUB_DEFAULT}
 set timeout=${GRUB_TIMEOUT}
-
+EOF
+if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
+	cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
+menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1 ${INSTALL_TEST_KERNEL_ARG}
+	initrd /live/initrd.img
+}
+EOF
+fi
+cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
 menuentry "NOVA OS Live" --id=nova-live {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
 	initrd /live/initrd.img
@@ -359,15 +370,19 @@ menuentry "NOVA OS Live (persistent session)" --id=nova-persistence {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash persistence
 	initrd /live/initrd.img
 }
-
+EOF
+if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" != 1 ]]; then
+	cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
 menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {
-	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1 ${INSTALL_TEST_KERNEL_ARG}
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1
 	initrd /live/initrd.img
 }
 EOF
+fi
 if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
-	grep -Fxq 'set default=nova-installer' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB default was not configured"
+	grep -Fxq 'set default=0' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB default was not configured"
 	grep -Fxq 'set timeout=30' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB menu timeout was not extended"
+	[[ "$(grep -c '^menuentry ' "${ISO_ROOT}/boot/grub/grub.cfg")" == 4 ]] || die "installer test GRUB menu is incomplete"
 fi
 
 echo "STAGE: grub-mkrescue"

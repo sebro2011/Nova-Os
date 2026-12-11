@@ -204,9 +204,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp = wait_for_qmp(work / 'qmp.sock', process)
                 run = InstallerRun(qmp, work, evidence)
 
-                # For the unpublished installer-test ISO, GRUB defaults to the named installer ID
-                # and waits 30 seconds. Confirm that selection without changing
-                # it; regular ISOs use explicit menu navigation instead.
+                # For the unpublished installer-test ISO, the installer is the
+                # first GRUB entry and the numeric default is zero. Leave the
+                # menu untouched; regular ISOs use explicit menu navigation.
                 run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
                 if installer_default:
                     # Leave GRUB untouched: the test ISO's named default is the
@@ -312,7 +312,7 @@ def main():
     parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--installer-default', action='store_true',
-                        help='ISO is an unpublished test image with GRUB defaulting to the installer ID')
+                        help='ISO is an unpublished test image with the installer as GRUB entry zero')
     parser.add_argument('--timeout', type=int, default=2400,
                         help='maximum seconds for the installation-completion stage')
     args = parser.parse_args()
