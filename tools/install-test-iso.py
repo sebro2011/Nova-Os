@@ -40,6 +40,17 @@ def reset_event_count(events):
     return sum(event == 'RESET' for event in events)
 
 
+def eject_installer_iso(qmp, iso):
+    """Eject only the source ISO before rebooting into the installed system."""
+    expected = str(Path(iso).resolve())
+    matches = [block for block in qmp.execute('query-block')
+               if block.get('removable')
+               and (block.get('inserted') or {}).get('file') == expected]
+    if len(matches) != 1 or not matches[0].get('device'):
+        raise RuntimeError(f'Could not uniquely identify the attached installer ISO in QMP: {expected}')
+    qmp.execute('eject', {'device': matches[0]['device'], 'force': True})
+
+
 def sudo_password_prompt(text, username):
     """Recognize the sudo prompt despite common OCR substitutions."""
     words = set(re.findall(r'[a-z]+', text.lower()))
@@ -212,7 +223,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
             shutil.copyfile(variables, work / 'vars.fd')
             command += ['-drive', f'if=pflash,format=raw,readonly=on,file={code}',
                         '-drive', f'if=pflash,format=raw,file={work / "vars.fd"}']
-        result = {'firmware': firmware, 'iso_sha256': iso_sha256, 'installed': False,
+        result = {'firmware': firmware, 'iso_sha256': iso_sha256, 'installed': False, 'iso_ejected': False,
                   'daily_login': False, 'desktop_detected': False, 'file_created': False,
                   'rebooted': False, 'file_persisted': False,
                   'method': 'fresh temporary qcow2 disk, optical ISO, no host block devices, no network',
@@ -323,6 +334,11 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                                         lambda text: 'Reboot now?' in text, 60)
                 else:
                     run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
+                # OVMF can return to the optical ISO after the installer-triggered
+                # reboot despite the one-time boot order. Eject the exact source
+                # image so UEFI must continue from the newly installed disk.
+                eject_installer_iso(qmp, iso)
+                result['iso_ejected'] = True
                 reset_count = reset_event_count(qmp.events)
                 qmp.key('y'); qmp.key('ret')
                 run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)

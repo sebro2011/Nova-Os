@@ -44,6 +44,39 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
         self.assertEqual(installer_test.reset_event_count([]), 0)
 
+    def test_eject_targets_only_the_attached_installer_iso(self):
+        class FakeQMP:
+            def __init__(self):
+                self.commands = []
+
+            def execute(self, command, arguments=None):
+                self.commands.append((command, arguments))
+                if command == 'query-block':
+                    return [
+                        {'device': 'system-disk', 'removable': False,
+                         'inserted': {'file': '/tmp/disk.qcow2'}},
+                        {'device': 'installer-cd', 'removable': True,
+                         'inserted': {'file': '/tmp/installer.iso'}},
+                    ]
+
+        qmp = FakeQMP()
+        installer_test.eject_installer_iso(qmp, '/tmp/installer.iso')
+        self.assertEqual(qmp.commands, [
+            ('query-block', None),
+            ('eject', {'device': 'installer-cd', 'force': True}),
+        ])
+
+    def test_eject_refuses_to_guess_when_installer_iso_is_ambiguous(self):
+        class FakeQMP:
+            def execute(self, command, arguments=None):
+                return [
+                    {'device': 'cd0', 'removable': True,
+                     'inserted': {'file': '/tmp/other.iso'}},
+                ]
+
+        with self.assertRaisesRegex(RuntimeError, 'Could not uniquely identify'):
+            installer_test.eject_installer_iso(FakeQMP(), '/tmp/installer.iso')
+
     def test_serial_event_wait_reads_test_only_installer_markers(self):
         with tempfile.TemporaryDirectory() as directory:
             run = object.__new__(installer_test.InstallerRun)
