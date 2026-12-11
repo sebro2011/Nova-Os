@@ -153,7 +153,7 @@ def wait_for_qmp(path, process, timeout=30):
     raise RuntimeError('QEMU did not create its QMP socket')
 
 
-def run_test(iso, iso_sha256, firmware, evidence, timeout):
+def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
     from PIL import Image  # fail early with a useful dependency error
     del Image
     code = None
@@ -197,12 +197,16 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout):
                 qmp = wait_for_qmp(work / 'qmp.sock', process)
                 run = InstallerRun(qmp, work, evidence)
 
-                # Wait for the menu instead of racing GRUB's timeout. The installer is entry 4.
-                run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
-                for _ in range(3):
-                    qmp.key('down')
-                qmp.key('ret')
-
+                if installer_default:
+                    # The unpublished CI image sets GRUB's default to entry 4,
+                    # removing keyboard timing from the destructive-path test.
+                    print('Waiting for the test-only default installer entry', flush=True)
+                else:
+                    # For a regular ISO, wait for the visible menu before choosing entry 4.
+                    run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
+                    for _ in range(3):
+                        qmp.key('down')
+                    qmp.key('ret')
                 run.wait_for('installer welcome dialog', lambda text: 'welcome to the nova os installer' in text, 600)
                 qmp.key('ret')
                 run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
@@ -295,6 +299,8 @@ def main():
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--installer-default', action='store_true',
+                        help='ISO is an unpublished test image with GRUB defaulting to installer entry 4')
     parser.add_argument('--timeout', type=int, default=2400,
                         help='maximum seconds for the installation-completion stage')
     args = parser.parse_args()
@@ -306,7 +312,7 @@ def main():
     if not re.fullmatch(r'[a-fA-F0-9]{64}', args.sha256) or actual != args.sha256.lower():
         raise SystemExit('ISO digest mismatch; refusing to boot')
     try:
-        run_test(iso, actual, args.firmware, evidence, args.timeout)
+        run_test(iso, actual, args.firmware, evidence, args.timeout, args.installer_default)
     except Exception as error:
         result_path = evidence / 'result.json'
         if result_path.exists():

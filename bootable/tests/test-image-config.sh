@@ -44,6 +44,8 @@ assert 'Pin-Priority: 1000' in chroot
 assert 'systemd-resolved.service' in chroot
 assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
 assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
+assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'GRUB_DEFAULT=3' in builder
+assert 'set default=${GRUB_DEFAULT}' in builder
 assert "command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing" in chroot
 assert 'tar --no-same-owner -xf -' in builder
 assert 'chown root:root "${ROOTFS}/etc/sudoers.d"' in builder
@@ -140,6 +142,8 @@ assert 'ln -sfn /etc/nova/interface-version' in builder
 assert '--validate-keys' in builder
 assert builder.index('--validate-keys') < builder.index('overlay_copy\n')
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
+assert 'NOVA_INSTALLER_TEST_DEFAULT: ${{ inputs.test_install_after_build' in workflow
+assert "'installer_test_default'" in workflow and "--installer-default" in workflow
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
 assert '.manifest.json.sig' in workflow
 assert "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')" in workflow
@@ -152,7 +156,8 @@ assert "release['isDraft'] is True" in workflow
 assert "release['targetCommitish'] == source['source_commit']" in workflow
 assert "digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST']" in workflow
 assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
-assert 'Test mode cannot publish a release' in workflow
+assert 'Test mode cannot upload a release' in workflow
+assert 'Installer test mode cannot publish a tested ISO' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
 assert 'test_install_after_build' in workflow and 'install-built-iso:' in workflow
 assert 'installer_test_image_run' in workflow and 'Verify ISO artifact provenance and digest' in workflow

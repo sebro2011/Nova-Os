@@ -37,6 +37,7 @@ die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 [[ ${EUID} -eq 0 ]] || die "run this script as root (e.g. sudo $0)"
 [[ $(uname -m) == "x86_64" ]] || die "this image is amd64-only for now"
+[[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 0 || "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]] || die "NOVA_INSTALLER_TEST_DEFAULT must be 0 or 1"
 
 [[ -z "${DEBIAN_SUITE:-}${DEBIAN_MIRROR:-}" ]] || die "DEBIAN_* overrides are no longer supported; use UBUNTU_*"
 [[ "${NOVA_CUSTOM_KERNEL:-0}" == 0 ]] || die "NOVA now uses Ubuntu's maintained linux-generic kernel; remove NOVA_CUSTOM_KERNEL"
@@ -329,8 +330,15 @@ cp "${ROOTFS}/boot/${KERNEL}" "${LIVE_DIR}/vmlinuz"
 cp "${ROOTFS}/boot/${INITRD}" "${LIVE_DIR}/initrd.img"
 
 mkdir -p "${ISO_ROOT}/boot/grub"
-cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
-set default=0
+# Disposable installer-test ISOs boot straight to the installer entry. This is
+# opt-in, used only by the unpublished runner test image; release/live defaults
+# remain the regular NOVA desktop and the installer still requires confirmations.
+GRUB_DEFAULT=0
+if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
+	GRUB_DEFAULT=3
+fi
+cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
+set default=${GRUB_DEFAULT}
 set timeout=5
 
 menuentry "NOVA OS Live" {
