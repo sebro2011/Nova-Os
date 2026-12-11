@@ -34,6 +34,11 @@ on:
         required: false
         default: ''
         type: string
+      installer_diagnostics_run:
+        description: 'Read-only: inspect disposable installer artifacts from this run ID instead of building/testing'
+        required: false
+        default: ''
+        type: string
       boot_test_only:
         description: 'Only boot-test an existing release (skip ISO build and publishing)'
         required: false
@@ -99,6 +104,40 @@ jobs:
               # Workflow command escaping: artifact text cannot inject commands.
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + result.parent.name + '::' + escaped)
+          PY
+
+  installer-diagnostics:
+    if: github.event_name == 'workflow_dispatch' && inputs.installer_diagnostics_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Validate run ID
+        env:
+          RUN_ID: ${{ inputs.installer_diagnostics_run }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer_diagnostics_run }}
+          pattern: nova-install-*
+          path: evidence
+      - name: Expose installer result and OCR evidence in check annotations
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for result in sorted(Path('evidence').glob('**/result.json')):
+              text = result.read_text()
+              ocr = result.parent / 'ocr.log'
+              if ocr.exists():
+                  text += '\nOCR tail:\n' + ocr.read_text()[-10000:]
+              for frame in sorted(result.parent.glob('stage-*.txt'))[-3:]:
+                  text += '\n' + frame.name + '\n' + frame.read_text()[:4000]
+              escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
           PY
 
   boot-test:
@@ -222,7 +261,7 @@ jobs:
   build:
     outputs:
       iso_sha256: ${{ steps.provenance.outputs.iso_sha256 }}
-    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '')
+    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '' && inputs.installer_diagnostics_run == '')
     runs-on: ubuntu-24.04
     steps:
       - name: Prevent publishing in fresh test mode
