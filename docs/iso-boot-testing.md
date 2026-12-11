@@ -52,6 +52,37 @@ There is no guest journal/service log extraction in this first smoke test.
 No actual boot result is implied by the presence of this workflow; consult the
 specific Actions run and screenshots.
 
+## First release test: v2.0.0
+
+- Boot run: https://github.com/sebro2011/Nova-Os/actions/runs/48734014684
+- Workflow source: `eef8a526fb6902c7b64d8fb774a825191d13f855`.
+- ISO digest: `b82949c0736c536f268a608ece048ef31cfcea7e92228c88f3eaa448b51fef13`.
+- **BIOS and UEFI: failed desktop readiness after 600 seconds**, both using KVM.
+- The final two VGA OCR captures in each job read **Welcome to Firefox**, Terms
+  of Use and Privacy Notice instead of the NOVA desktop. Evidence indicates that
+  the graphical session reaches Firefox but its first-run screen blocks the kiosk.
+  This is not a successful NOVA desktop boot and not a kernel-boot failure claim.
+- Both jobs uploaded screenshots and diagnostics. Build/publish was skipped;
+  no release asset or tag was changed. No Firefox-policy fix or replacement ISO
+  has been made as part of this test.
+- Artifact download hosts are inaccessible from the development sandbox, so a
+  separate read-only diagnostic run recovered `result.json` and the last two OCR
+  texts via GitHub check annotations:
+  https://github.com/sebro2011/Nova-Os/actions/runs/48735665264 .
+  Screenshots themselves remain in the original run artifacts; they were not
+  visually inspected in the sandbox.
+
+To inspect existing evidence without booting again:
+
+```sh
+gh workflow run build-live-iso.yml --ref arena/ef0ac968-nova-os \
+  -f boot_diagnostics_run=48734014684
+```
+
+This mode only downloads the selected run's `nova-boot-*` artifacts on a runner
+and exposes compact result/OCR text in check annotations. Build and boot jobs are
+skipped. It does not post commit comments, expose a desktop, or publish assets.
+
 ## Still not covered
 
 Installer/disk actions, installed-system boot, updates/recovery, networking/Wi-Fi,
