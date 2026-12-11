@@ -138,12 +138,9 @@ jobs:
               text = result.read_text()
               ocr = result.parent / 'ocr.log'
               if ocr.exists():
-                  text += '\nOCR tail:\n' + ocr.read_text()[-10000:]
-              qemu = result.parent / 'qemu.log'
-              if qemu.exists():
-                  text += '\nQEMU log tail:\n' + qemu.read_text(errors='replace')[-8000:]
-              for frame in sorted(result.parent.glob('stage-*.txt'))[-3:]:
-                  text += '\n' + frame.name + '\n' + frame.read_text()[:4000]
+                  text += '\nFinal OCR frames:\n' + ocr.read_text()[-2400:]
+              for frame in sorted(result.parent.glob('stage-*.txt'))[-1:]:
+                  text += '\n' + frame.name + '\n' + frame.read_text()[:800]
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
           PY

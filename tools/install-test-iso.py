@@ -135,7 +135,9 @@ class InstallerRun:
                 print(f'PASS: saw {description}', flush=True)
                 return text
             time.sleep(interval)
-        raise RuntimeError(f'Timed out waiting for {description}; inspect ocr.log and stage screenshots')
+        last_text = self.capture(keep=True)
+        excerpt = ' '.join(last_text.split())[:1800]
+        raise RuntimeError(f'Timed out waiting for {description}; last screen OCR: {excerpt}')
 
     def login(self, username, password, timeout=240):
         self.wait_for(f'{username} login prompt', lambda text: 'login:' in text, timeout)
@@ -202,8 +204,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp = wait_for_qmp(work / 'qmp.sock', process)
                 run = InstallerRun(qmp, work, evidence)
 
-                # For the unpublished installer-test ISO, GRUB defaults to entry
-                # 4 and waits 30 seconds. Confirm that selection without changing
+                # For the unpublished installer-test ISO, GRUB defaults to the named installer ID
+                # and waits 30 seconds. Confirm that selection without changing
                 # it; regular ISOs use explicit menu navigation instead.
                 run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
                 if installer_default:
@@ -310,7 +312,7 @@ def main():
     parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--installer-default', action='store_true',
-                        help='ISO is an unpublished test image with GRUB defaulting to installer entry 4')
+                        help='ISO is an unpublished test image with GRUB defaulting to the installer ID')
     parser.add_argument('--timeout', type=int, default=2400,
                         help='maximum seconds for the installation-completion stage')
     args = parser.parse_args()
