@@ -401,8 +401,9 @@ jobs:
           set -euo pipefail
           xorriso -osirrox on -indev out/nova-os-live.iso \
             -extract /boot/grub/grub.cfg /tmp/nova-test-grub.cfg
-          grep -Fx 'set default=3' /tmp/nova-test-grub.cfg
+          grep -Fx 'set default=nova-installer' /tmp/nova-test-grub.cfg
           grep -Fx 'set timeout=30' /tmp/nova-test-grub.cfg
+          grep -F 'menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer' /tmp/nova-test-grub.cfg
 
       - name: Record fresh image checksum and source provenance
         id: provenance
