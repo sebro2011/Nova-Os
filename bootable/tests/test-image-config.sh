@@ -49,6 +49,9 @@ assert 'nova.install.test=1' in builder
 install_script = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
 assert 'serial_note "disk selected: ${DISK:-empty}"' in install_script
+assert 'selected disk erase confirmed' in install_script and 'final erase confirmation accepted' in install_script
+account_setup = (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
+assert 'def test_serial_note(' in account_setup and 'repeat passphrase prompt' in account_setup
 assert "set timeout=0" in builder and 'installer test GRUB must contain only the installer entry' in builder
 assert "grep -Fxq 'set default=0'" in builder
 assert "grep -Fxq 'set timeout=0'" in builder
@@ -186,6 +189,9 @@ assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
 assert "'-boot', 'once=d,order=c'" in installer_test
 assert 'single installer entry' in installer_test and 'if installer_default:' in installer_test
 assert 'def wait_for_serial(' in installer_test and "disk selected: /dev/vda" in installer_test
+assert 'Welcome to the NOVA OS installer.' in installer_test
+assert 'nova-account-test] administrator username prompt' in installer_test
+assert 'specific destructive confirmation dialog' in installer_test
 assert "qmp.key('home')" in installer_test and "range(3)" in installer_test
 assert 'login, reboot and file persistence' in workflow
 assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test

@@ -90,6 +90,7 @@ trap 'rm -f -- "$ACCOUNT_CONFIG"' EXIT
 
 CONFIRM=$(whiptail --title "NOVA OS Installer" --inputbox "Final check. Type ERASE (all caps) to wipe $DISK and install NOVA OS." 12 70 "" 3>&1 1>&2 2>&3) || { echo "aborted at final confirmation"; exit 0; }
 [[ $CONFIRM == "ERASE" ]] || fatal "confirmation did not match; nothing was changed"
+serial_note "final erase confirmation accepted"
 
 # ------------------------------------------------------------- partitions
 echo "installer: partitioning $DISK (EFI=$EFI)"

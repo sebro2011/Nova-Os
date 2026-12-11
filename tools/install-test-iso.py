@@ -227,11 +227,19 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     for _ in range(3):
                         qmp.key('down')
                     qmp.key('ret')
-                run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
+                if installer_default:
+                    run.wait_for_serial('installer welcome dialog',
+                                        lambda text: 'Welcome to the NOVA OS installer.' in text, 60)
+                else:
+                    run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
                 # Whiptail defaults to No for this destructive confirmation.
                 qmp.key('y')
                 qmp.key('ret')
-                run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
+                if installer_default:
+                    run.wait_for_serial('single disposable disk selection',
+                                        lambda text: 'Choose the disk to install NOVA OS on.' in text, 60)
+                else:
+                    run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
                 qmp.key('ret')
                 if installer_default:
                     # The runner VM has exactly one writable disk: a new 24 GiB
@@ -242,6 +250,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                                         lambda text: '[nova-install-test] disk selected: /dev/vda' in text, 30)
                     run.wait_for_serial('24 GiB disk confirmation displayed',
                                         lambda text: '[nova-install-test] selected disk size: 24 GiB' in text, 30)
+                    run.wait_for_serial('specific destructive confirmation dialog',
+                                        lambda text: 'Really erase /dev/vda' in text, 30)
                     qmp.key('y'); qmp.key('ret')
                     run.wait_for_serial('disposable disk erase confirmation accepted',
                                         lambda text: '[nova-install-test] selected disk erase confirmed' in text, 30)
@@ -249,24 +259,59 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     run.wait_for('selected-disk confirmation', lambda text: 'really erase' in text, 60)
                     qmp.key('y'); qmp.key('ret')
 
-                run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
+                if installer_default:
+                    run.wait_for_serial('administrator username prompt',
+                                        lambda text: '[nova-account-test] administrator username prompt' in text, 120)
+                else:
+                    run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
                 qmp.text(TEST_ADMIN_NAME)
-                run.wait_for('daily password prompt', lambda text: 'daily nova login passphrase:' in text, 45)
+                if installer_default:
+                    run.wait_for_serial('daily password prompt',
+                                        lambda text: '[nova-account-test] daily password prompt' in text, 45)
+                else:
+                    run.wait_for('daily password prompt', lambda text: 'daily nova login passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                run.wait_for('daily password confirmation', lambda text: 'repeat passphrase:' in text, 45)
+                if installer_default:
+                    run.wait_for_serial('daily password confirmation',
+                                        lambda text: '[nova-account-test] daily repeat passphrase prompt' in text, 45)
+                else:
+                    run.wait_for('daily password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                run.wait_for('administrator password prompt', lambda text: 'separate administrator passphrase:' in text, 45)
+                if installer_default:
+                    run.wait_for_serial('administrator password prompt',
+                                        lambda text: '[nova-account-test] administrator password prompt' in text, 45)
+                else:
+                    run.wait_for('administrator password prompt', lambda text: 'separate administrator passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                run.wait_for('administrator password confirmation', lambda text: 'repeat passphrase:' in text, 45)
+                if installer_default:
+                    run.wait_for_serial('administrator password confirmation',
+                                        lambda text: '[nova-account-test] administrator repeat passphrase prompt' in text, 45)
+                else:
+                    run.wait_for('administrator password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                run.wait_for('final erase confirmation', lambda text: 'type erase' in text, 60)
+                if installer_default:
+                    run.wait_for_serial('final erase confirmation',
+                                        lambda text: 'Type ERASE (all caps) to wipe /dev/vda' in text, 60)
+                else:
+                    run.wait_for('final erase confirmation', lambda text: 'type erase' in text, 60)
                 qmp.text('ERASE')
+                if installer_default:
+                    run.wait_for_serial('final erase confirmation accepted',
+                                        lambda text: '[nova-install-test] final erase confirmation accepted' in text, 30)
 
                 # Give the disk copy/GRUB install a generous ceiling; any failure is retained in logs.
-                run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
+                if installer_default:
+                    run.wait_for_serial('installer completion before reboot',
+                                        lambda text: 'NOVA OS was installed to' in text, timeout)
+                else:
+                    run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
                 result['installed'] = True
                 qmp.key('ret')
-                run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
+                if installer_default:
+                    run.wait_for_serial('post-install reboot prompt',
+                                        lambda text: 'Reboot now?' in text, 60)
+                else:
+                    run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
                 reset_count = sum(event.get('event') == 'RESET' for event in qmp.events)
                 qmp.key('y'); qmp.key('ret')
                 run.wait_for('first system reset', lambda _text: sum(event.get('event') == 'RESET' for event in qmp.events) > reset_count, 180)
