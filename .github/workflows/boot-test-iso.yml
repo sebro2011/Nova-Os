@@ -3,6 +3,11 @@ name: NOVA ISO boot smoke test
 on:
   workflow_dispatch:
     inputs:
+      inspect_install_run:
+        description: 'Read-only: recover non-credential installer screenshots as small check annotations'
+        type: string
+        default: ''
+        required: false
       installer_artifact_run:
         description: 'Instead of live boot: test disposable-disk installation of this run''s ISO artifact (expected digest required)'
         type: string
@@ -20,6 +25,10 @@ on:
         required: true
   workflow_call:
     inputs:
+      inspect_install_run:
+        type: string
+        required: false
+        default: ''
       installer_artifact_run:
         type: string
         required: false
@@ -42,6 +51,36 @@ permissions:
   actions: read
 
 jobs:
+  installer-diagnostics:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_install_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate run ID
+        env:
+          RUN_ID: ${{ inputs.inspect_install_run }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.inspect_install_run }}
+          pattern: nova-install-*
+          path: evidence
+      - name: Encode only public pre-credential timeout screenshots
+        run: |
+          python3 - <<'PYCODE'
+          import base64
+          from pathlib import Path
+          for directory in sorted(Path('evidence').iterdir()):
+              frames = sorted(directory.glob('*installer-welcome-timeout.png'))
+              if not frames:
+                  continue
+              data = base64.b64encode(frames[-1].read_bytes()).decode()
+              # This exact stage precedes all credential entry. Never scan arbitrary files.
+              for index, offset in enumerate(range(0, len(data), 20000)):
+                  print('::notice title=installer-image-' + directory.name + '-' + str(index) + '::' + data[offset:offset+20000])
+          PYCODE
+
   installed-disk-test:
     if: github.event_name == 'workflow_dispatch' && inputs.installer_artifact_run != ''
     uses: ./.github/workflows/install-test-iso.yml
@@ -51,7 +90,7 @@ jobs:
       iso_sha256: ${{ inputs.iso_sha256 }}
 
   boot:
-    if: inputs.installer_artifact_run == ''
+    if: inputs.installer_artifact_run == '' && inputs.inspect_install_run == ''
     name: Optical boot (${{ matrix.firmware }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
