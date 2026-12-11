@@ -35,6 +35,11 @@ def contains_phrases(text, *phrases):
     return all(phrase in normalized for phrase in phrases)
 
 
+def reset_event_count(events):
+    """Count QMP reset event names, which QMP stores as strings."""
+    return sum(event == 'RESET' for event in events)
+
+
 def qcode_for(character):
     """Return QEMU qcodes for one printable US-layout ASCII character."""
     if 'a' <= character <= 'z' or '0' <= character <= '9':
@@ -312,9 +317,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                                         lambda text: 'Reboot now?' in text, 60)
                 else:
                     run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
-                reset_count = sum(event.get('event') == 'RESET' for event in qmp.events)
+                reset_count = reset_event_count(qmp.events)
                 qmp.key('y'); qmp.key('ret')
-                run.wait_for('first system reset', lambda _text: sum(event.get('event') == 'RESET' for event in qmp.events) > reset_count, 180)
+                run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 run.wait_for('installed tty login prompt', lambda text: 'login:' in text, 600)
                 run.login('nova', TEST_NOVA_PASSWORD)
                 run.wait_for('installed NOVA desktop', desktop_visible, 360)
@@ -337,9 +342,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
                 qmp.text('sudo reboot')
                 run.wait_for('administrator sudo password prompt', lambda text: 'password for smokeadmin' in text, 30)
-                reset_count = sum(event.get('event') == 'RESET' for event in qmp.events)
+                reset_count = reset_event_count(qmp.events)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                run.wait_for('second system reset', lambda _text: sum(event.get('event') == 'RESET' for event in qmp.events) > reset_count, 180)
+                run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
 
                 run.wait_for('post-reboot installed tty login prompt', lambda text: 'login:' in text, 600)

@@ -32,6 +32,10 @@ class InstallerTestHelperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer_test.qcode_for('\n')
 
+    def test_reset_events_are_counted_as_qmp_event_names(self):
+        self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
+        self.assertEqual(installer_test.reset_event_count([]), 0)
+
     def test_serial_event_wait_reads_test_only_installer_markers(self):
         with tempfile.TemporaryDirectory() as directory:
             run = object.__new__(installer_test.InstallerRun)
