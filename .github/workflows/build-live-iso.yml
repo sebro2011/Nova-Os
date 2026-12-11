@@ -169,9 +169,13 @@ jobs:
             grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
 
       - name: Build the live ISO
+        id: iso_build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Keep the output directory runner-owned; sudo only creates image files.
+          # Later provenance metadata must be writable without privileged Python.
+          mkdir -p out
           set +e
           sudo UBUNTU_SUITE=noble SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
           code=$?
@@ -213,6 +217,7 @@ jobs:
           retention-days: 14
 
       - name: Upload ISO artifact
+        if: always() && steps.iso_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: nova-os-live-iso
