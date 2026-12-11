@@ -17,6 +17,11 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
         self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files'))
 
+    def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
+        text = 'Welcome to the NOVA 0! installer. Continue? <No>'
+        self.assertTrue(installer_test.contains_phrases(text, 'welcome to the nova', 'installer'))
+        self.assertFalse(installer_test.contains_phrases(text, 'welcome to the nova os installer'))
+
     def test_keyboard_mapping_supports_installer_and_shell_input(self):
         self.assertEqual(installer_test.qcode_for('a'), ['a'])
         self.assertEqual(installer_test.qcode_for('A'), ['shift', 'a'])

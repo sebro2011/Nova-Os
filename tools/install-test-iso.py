@@ -30,6 +30,11 @@ def desktop_visible(text):
     return 'nova' in words and 'desktop' in words and len(words & {'files', 'terminal', 'notes'}) >= 2
 
 
+def contains_phrases(text, *phrases):
+    normalized = text.lower()
+    return all(phrase in normalized for phrase in phrases)
+
+
 def qcode_for(character):
     """Return QEMU qcodes for one printable US-layout ASCII character."""
     if 'a' <= character <= 'z' or '0' <= character <= '9':
@@ -206,7 +211,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 for _ in range(3):
                     qmp.key('down')
                 qmp.key('ret')
-                run.wait_for('installer welcome dialog', lambda text: 'welcome to the nova os installer' in text, 600)
+                run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
+                # Whiptail defaults to No for this destructive confirmation.
+                qmp.key('y')
                 qmp.key('ret')
                 run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
                 qmp.key('ret')

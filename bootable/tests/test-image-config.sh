@@ -179,6 +179,8 @@ assert "qmp.key('home')" in installer_test and "range(3)" in installer_test
 assert 'login, reboot and file persistence' in workflow
 assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test
 assert 'desktop_visible' in installer_test and "run.login('nova', TEST_NOVA_PASSWORD)" in installer_test
+assert "qmp.key('y')" in installer_test and 'Whiptail defaults to No' in installer_test
+assert "contains_phrases(text, 'welcome to the nova', 'installer')" in installer_test
 assert 'out/image-source.json' in workflow
 image_step = workflow.split('      - name: Build the live ISO\n', 1)[1].split('      - name:', 1)[0]
 assert image_step.index('mkdir -p out') < image_step.index('sudo UBUNTU_SUITE=')
