@@ -32,6 +32,14 @@ class InstallerTestHelperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             installer_test.qcode_for('\n')
 
+    def test_sudo_password_prompt_tolerates_ocr_substitutions(self):
+        self.assertTrue(installer_test.sudo_password_prompt(
+            '[sudo] passuord for smokeadmin:', 'smokeadmin'))
+        self.assertTrue(installer_test.sudo_password_prompt(
+            '[sudo] password for smokeadmin:', 'smokeadmin'))
+        self.assertFalse(installer_test.sudo_password_prompt(
+            'smokeadmin@nova-os:~$ sudo reboot', 'smokeadmin'))
+
     def test_reset_events_are_counted_as_qmp_event_names(self):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
         self.assertEqual(installer_test.reset_event_count([]), 0)

@@ -189,6 +189,7 @@ assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
 assert "'-boot', 'once=d,order=c'" in installer_test
 assert 'single installer entry' in installer_test and 'if installer_default:' in installer_test
 assert 'def wait_for_serial(' in installer_test and "disk selected: /dev/vda" in installer_test
+assert 'def sudo_password_prompt(' in installer_test and 'sum(event.get(' not in installer_test
 assert 'Welcome to the NOVA OS installer.' in installer_test
 assert 'nova-account-test] administrator username prompt' in installer_test
 assert 'specific destructive confirmation dialog' in installer_test

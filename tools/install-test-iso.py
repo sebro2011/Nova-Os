@@ -40,6 +40,12 @@ def reset_event_count(events):
     return sum(event == 'RESET' for event in events)
 
 
+def sudo_password_prompt(text, username):
+    """Recognize the sudo prompt despite common OCR substitutions."""
+    words = set(re.findall(r'[a-z]+', text.lower()))
+    return username.lower() in words and 'sudo' in words and any(word.startswith('pass') for word in words)
+
+
 def qcode_for(character):
     """Return QEMU qcodes for one printable US-layout ASCII character."""
     if 'a' <= character <= 'z' or '0' <= character <= '9':
@@ -341,7 +347,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('administrator tty3 login prompt', lambda text: 'login:' in text, 60)
                 run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
                 qmp.text('sudo reboot')
-                run.wait_for('administrator sudo password prompt', lambda text: 'password for smokeadmin' in text, 30)
+                run.wait_for('administrator sudo password prompt',
+                             lambda text: sudo_password_prompt(text, TEST_ADMIN_NAME), 30)
                 reset_count = reset_event_count(qmp.events)
                 qmp.text(TEST_ADMIN_PASSWORD)
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
