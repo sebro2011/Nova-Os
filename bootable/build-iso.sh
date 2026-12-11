@@ -333,29 +333,24 @@ mkdir -p "${ISO_ROOT}/boot/grub"
 # Disposable installer-test ISOs boot straight to the installer entry. This is
 # opt-in, used only by the unpublished runner test image; release/live defaults
 # remain the regular NOVA desktop and the installer still requires confirmations.
-GRUB_DEFAULT=nova-live
-GRUB_TIMEOUT=5
-INSTALL_TEST_KERNEL_ARG=
 if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
-	# GRUB's first entry is the explicit, verified test target. A named default
-	# proved unreliable in the runner's hybrid BIOS/UEFI boot paths.
-	GRUB_DEFAULT=0
-	GRUB_TIMEOUT=30
-	INSTALL_TEST_KERNEL_ARG=nova.install.test=1
-fi
-cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
-set default=${GRUB_DEFAULT}
-set timeout=${GRUB_TIMEOUT}
-EOF
-if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
-	cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
+	# The disposable test image has exactly one GRUB entry; it boots straight to
+	# the installer without firmware-dependent menu selection or timeout logic.
+	cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
+set default=0
+set timeout=0
 menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {
-	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1 ${INSTALL_TEST_KERNEL_ARG}
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1 nova.install.test=1
 	initrd /live/initrd.img
 }
 EOF
-fi
-cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
+	grep -Fxq 'set default=0' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB default was not configured"
+	grep -Fxq 'set timeout=0' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB timeout was not disabled"
+	[[ "$(grep -c '^menuentry ' "${ISO_ROOT}/boot/grub/grub.cfg")" == 1 ]] || die "installer test GRUB must contain only the installer entry"
+else
+	cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
+set default=nova-live
+set timeout=5
 menuentry "NOVA OS Live" --id=nova-live {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
 	initrd /live/initrd.img
@@ -370,19 +365,12 @@ menuentry "NOVA OS Live (persistent session)" --id=nova-persistence {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash persistence
 	initrd /live/initrd.img
 }
-EOF
-if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" != 1 ]]; then
-	cat >> "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
+
 menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1
 	initrd /live/initrd.img
 }
 EOF
-fi
-if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
-	grep -Fxq 'set default=0' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB default was not configured"
-	grep -Fxq 'set timeout=30' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB menu timeout was not extended"
-	[[ "$(grep -c '^menuentry ' "${ISO_ROOT}/boot/grub/grub.cfg")" == 4 ]] || die "installer test GRUB menu is incomplete"
 fi
 
 echo "STAGE: grub-mkrescue"

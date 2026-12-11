@@ -139,6 +139,18 @@ class InstallerRun:
         excerpt = ' '.join(last_text.split())[:1800]
         raise RuntimeError(f'Timed out waiting for {description}; last screen OCR: {excerpt}')
 
+    def wait_for_serial(self, description, predicate, timeout, interval=0.5):
+        serial = self.evidence / 'serial.log'
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            text = serial.read_text(errors='replace') if serial.exists() else ''
+            if predicate(text):
+                print(f'PASS: saw serial event {description}', flush=True)
+                return text
+            time.sleep(interval)
+        tail = ' '.join(text[-1200:].split())
+        raise RuntimeError(f'Timed out waiting for serial event {description}; tail: {tail}')
+
     def login(self, username, password, timeout=240):
         self.wait_for(f'{username} login prompt', lambda text: 'login:' in text, timeout)
         self.qmp.text(username)
@@ -204,17 +216,13 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp = wait_for_qmp(work / 'qmp.sock', process)
                 run = InstallerRun(qmp, work, evidence)
 
-                # For the unpublished installer-test ISO, the installer is the
-                # first GRUB entry. The test path explicitly activates it;
-                # regular ISOs use explicit menu navigation to the last entry.
-                run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
                 if installer_default:
-                    # The test ISO puts the installer first. Explicitly activate
-                    # the highlighted first entry instead of relying on GRUB's
-                    # timeout/default handling in the hybrid firmware paths.
-                    qmp.key('home')
-                    qmp.key('ret')
+                    # The unpublished test ISO has a single installer entry and
+                    # zero timeout, so wait for its test-only startup marker.
+                    run.wait_for_serial('installer process startup',
+                                        lambda text: '[nova-install-test] installer started' in text, 240)
                 else:
+                    run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
                     qmp.key('home')
                     for _ in range(3):
                         qmp.key('down')
@@ -225,8 +233,21 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp.key('ret')
                 run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
                 qmp.key('ret')
-                run.wait_for('selected-disk confirmation', lambda text: 'really erase' in text, 60)
-                qmp.key('y'); qmp.key('ret')
+                if installer_default:
+                    # The runner VM has exactly one writable disk: a new 24 GiB
+                    # qcow2 exposed as /dev/vda. Confirm the selected target and
+                    # installer size over serial before answering Whiptail's
+                    # otherwise OCR-invisible destructive confirmation.
+                    run.wait_for_serial('only disposable QEMU disk selected',
+                                        lambda text: '[nova-install-test] disk selected: /dev/vda' in text, 30)
+                    run.wait_for_serial('24 GiB disk confirmation displayed',
+                                        lambda text: '[nova-install-test] selected disk size: 24 GiB' in text, 30)
+                    qmp.key('y'); qmp.key('ret')
+                    run.wait_for_serial('disposable disk erase confirmation accepted',
+                                        lambda text: '[nova-install-test] selected disk erase confirmed' in text, 30)
+                else:
+                    run.wait_for('selected-disk confirmation', lambda text: 'really erase' in text, 60)
+                    qmp.key('y'); qmp.key('ret')
 
                 run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
                 qmp.text(TEST_ADMIN_NAME)

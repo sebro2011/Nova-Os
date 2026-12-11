@@ -402,8 +402,9 @@ jobs:
           xorriso -osirrox on -indev out/nova-os-live.iso \
             -extract /boot/grub/grub.cfg /tmp/nova-test-grub.cfg
           grep -Fx 'set default=0' /tmp/nova-test-grub.cfg
-          grep -Fx 'set timeout=30' /tmp/nova-test-grub.cfg
-          test "$(grep '^menuentry ' /tmp/nova-test-grub.cfg | head -n1)" == 'menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {'
+          grep -Fx 'set timeout=0' /tmp/nova-test-grub.cfg
+          test "$(grep -c '^menuentry ' /tmp/nova-test-grub.cfg)" == 1
+          grep -F 'menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer' /tmp/nova-test-grub.cfg
           grep -F 'nova.install=1 nova.install.test=1' /tmp/nova-test-grub.cfg
 
       - name: Record fresh image checksum and source provenance

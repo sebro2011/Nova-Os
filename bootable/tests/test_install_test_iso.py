@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 
 path = Path(__file__).resolve().parents[2] / 'tools/install-test-iso.py'
@@ -30,6 +31,18 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertEqual(installer_test.qcode_for('&'), ['shift', '7'])
         with self.assertRaises(ValueError):
             installer_test.qcode_for('\n')
+
+    def test_serial_event_wait_reads_test_only_installer_markers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = object.__new__(installer_test.InstallerRun)
+            run.evidence = Path(directory)
+            (run.evidence / 'serial.log').write_text(
+                '[nova-install-test] disk selected: /dev/vda')
+            result = run.wait_for_serial(
+                'disposable disk selection',
+                lambda text: '[nova-install-test] disk selected: /dev/vda' in text,
+                timeout=1)
+            self.assertIn('/dev/vda', result)
 
     def test_test_credentials_are_only_synthetic_and_meet_installer_policy(self):
         self.assertRegex(installer_test.TEST_ADMIN_NAME, r'^[a-z][a-z0-9_-]{0,30}$')

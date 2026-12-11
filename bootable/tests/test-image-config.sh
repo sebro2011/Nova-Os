@@ -44,15 +44,15 @@ assert 'Pin-Priority: 1000' in chroot
 assert 'systemd-resolved.service' in chroot
 assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
 assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
-assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'GRUB_DEFAULT=0' in builder
-assert 'INSTALL_TEST_KERNEL_ARG=nova.install.test=1' in builder
+assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'set default=0' in builder
+assert 'nova.install.test=1' in builder
 install_script = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
 assert 'serial_note "disk selected: ${DISK:-empty}"' in install_script
-assert 'GRUB_TIMEOUT=30' in builder and 'set timeout=${GRUB_TIMEOUT}' in builder
+assert "set timeout=0" in builder and 'installer test GRUB must contain only the installer entry' in builder
 assert "grep -Fxq 'set default=0'" in builder
-assert "grep -Fxq 'set timeout=30'" in builder
-assert 'set default=${GRUB_DEFAULT}' in builder
+assert "grep -Fxq 'set timeout=0'" in builder
+assert 'set default=0' in builder and 'set default=nova-live' in builder
 assert "command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing" in chroot
 assert 'tar --no-same-owner -xf -' in builder
 assert 'chown root:root "${ROOTFS}/etc/sudoers.d"' in builder
@@ -152,8 +152,8 @@ workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
 assert 'NOVA_INSTALLER_TEST_DEFAULT: ${{ inputs.test_install_after_build' in workflow
 assert 'Verify installer-test GRUB entry was included in ISO' in workflow
 assert "grep -Fx 'set default=0' /tmp/nova-test-grub.cfg" in workflow
-assert "test \"$(grep '^menuentry ' /tmp/nova-test-grub.cfg | head -n1)\" == 'menuentry \"NOVA OS — Install to disk (ERASES THE TARGET DISK)\" --id=nova-installer {'" in workflow
-assert "grep -Fx 'set timeout=30' /tmp/nova-test-grub.cfg" in workflow
+assert "test \"$(grep -c '^menuentry ' /tmp/nova-test-grub.cfg)\" == 1" in workflow
+assert "grep -Fx 'set timeout=0' /tmp/nova-test-grub.cfg" in workflow
 assert "grep -F 'nova.install=1 nova.install.test=1' /tmp/nova-test-grub.cfg" in workflow
 assert "'installer_test_default'" in workflow and "--installer-default" in workflow
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
@@ -184,7 +184,8 @@ assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
 assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test
 assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
 assert "'-boot', 'once=d,order=c'" in installer_test
-assert 'first GRUB entry' in installer_test and 'if installer_default:' in installer_test
+assert 'single installer entry' in installer_test and 'if installer_default:' in installer_test
+assert 'def wait_for_serial(' in installer_test and "disk selected: /dev/vda" in installer_test
 assert "qmp.key('home')" in installer_test and "range(3)" in installer_test
 assert 'login, reboot and file persistence' in workflow
 assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test
