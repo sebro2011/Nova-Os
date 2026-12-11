@@ -159,7 +159,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	curl ca-certificates gnupg \
 	network-manager pipewire-audio wireplumber \
 	sudo xterm rsync parted dosfstools whiptail python3 python3-dbus policykit-1 openssl \
-	grub-efi-amd64-bin grub-pc-bin efibootmgr
+	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.
 # Services cannot start in this chroot, so restore working build-time DNS.
@@ -252,6 +252,11 @@ python3 -m py_compile /usr/local/sbin/nova-power
 python3 -m py_compile /usr/local/sbin/nova-wifi
 rm -rf /usr/local/sbin/__pycache__
 bash -n /usr/local/sbin/nova-install
+# grub-*-bin ships platform modules, not grub-install (provided by grub2-common).
+# Validate runtime installer tools inside the image, not just on the build host.
+for tool in whiptail parted mkfs.ext4 mkfs.vfat rsync grub-install blkid lsblk partprobe mount; do
+    command -v "$tool" >/dev/null || { echo "ERROR: missing image installer tool: $tool" >&2; exit 1; }
+done
 grep -q '/__agent/' /etc/nginx/sites-available/nova
 grep -q '"/stats"' /usr/local/sbin/nova-agent.py
 grep -q 'nova.install=1' /etc/xdg/openbox/autostart

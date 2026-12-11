@@ -131,6 +131,11 @@ class VM:
             finally:
                 if menu:
                     self.qmp.execute('cont')
+            if 'missing required tool:' in text:
+                self.screen(label + '-missing-tool', save=True)
+                # Tool names are fixed public executable names, never credentials.
+                tool = text.split('missing required tool:', 1)[1].split()[0]
+                raise RuntimeError('ISO is missing required installer tool: ' + tool)
             if 'sudoers.d is owned by' in text:
                 self.screen(label + '-invalid-sudo-ownership', save=True)
                 raise RuntimeError('ISO sudoers directory has non-root ownership; refusing any authentication bypass')

@@ -36,6 +36,9 @@ builder = (root / 'bootable/build-iso.sh').read_text()
 chroot = builder.split("<<'CHROOT'\n", 1)[1].split('\nCHROOT', 1)[0]
 subprocess.run(['bash', '-n'], input=chroot, text=True, check=True)
 assert 'linux-generic linux-firmware live-boot live-config' in chroot
+assert 'grub2-common grub-efi-amd64-bin grub-pc-bin' in chroot
+assert 'whiptail parted mkfs.ext4 mkfs.vfat rsync grub-install' in chroot
+assert 'nova_rootfs_overlay_archive' in builder
 assert 'linux-image-amd64' not in chroot
 assert 'chromium chromium-sandbox' not in chroot
 assert '35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3' in chroot
