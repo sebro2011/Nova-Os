@@ -334,12 +334,14 @@ mkdir -p "${ISO_ROOT}/boot/grub"
 # opt-in, used only by the unpublished runner test image; release/live defaults
 # remain the regular NOVA desktop and the installer still requires confirmations.
 GRUB_DEFAULT=0
+GRUB_TIMEOUT=5
 if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
 	GRUB_DEFAULT=3
+	GRUB_TIMEOUT=30
 fi
 cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
 set default=${GRUB_DEFAULT}
-set timeout=5
+set timeout=${GRUB_TIMEOUT}
 
 menuentry "NOVA OS Live" {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
@@ -361,6 +363,10 @@ menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" {
 	initrd /live/initrd.img
 }
 EOF
+if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
+	grep -Fxq 'set default=3' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB default was not configured"
+	grep -Fxq 'set timeout=30' "${ISO_ROOT}/boot/grub/grub.cfg" || die "installer test GRUB menu timeout was not extended"
+fi
 
 echo "STAGE: grub-mkrescue"
 log "Creating hybrid BIOS/UEFI ISO"
