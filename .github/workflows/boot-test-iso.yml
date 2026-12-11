@@ -1,0 +1,90 @@
+name: NOVA ISO boot smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release ISO to test (never rebuilt or replaced)'
+        type: string
+        default: v2.0.0
+        required: true
+      iso_sha256:
+        description: 'Expected ISO SHA256 from a trusted source'
+        type: string
+        default: b82949c0736c536f268a608ece048ef31cfcea7e92228c88f3eaa448b51fef13
+        required: true
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      iso_sha256:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    name: Optical boot (${{ matrix.firmware }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install virtual machine and evidence tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr python3-pil
+          if [ -e /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+      - name: Download and verify existing release ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || exit 1
+          [[ "$ISO_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || exit 1
+          mkdir -p boot-evidence iso-download
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets > boot-evidence/release.json
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --pattern nova-os-live.iso.sha256 --dir iso-download
+          printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
+          cp iso-download/nova-os-live.iso.sha256 boot-evidence/published-checksum.txt
+      - name: Boot unchanged ISO without a hard disk or network
+        env:
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          python3 tools/boot-test-iso.py --iso iso-download/nova-os-live.iso \
+            --sha256 "$ISO_SHA256" --firmware "$FIRMWARE" --timeout 600 --output boot-evidence
+      - name: Upload screenshots and diagnostics (including failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-boot-${{ matrix.firmware }}-${{ github.run_id }}
+          path: boot-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Summarize scope
+        if: always()
+        run: |
+          {
+            echo '## ISO optical boot smoke test'
+            echo 'Evidence: VGA PNGs, OCR, QEMU/serial logs, release metadata and result.json.'
+            echo 'Pass requires NOVA + Desktop + two app labels in two consecutive VGA captures.'
+            echo 'OCR may false-negative: inspect images on failure. Serial log may be empty: the release does not enable a serial console.'
+            echo 'No hard disk, networking, installer execution or release modifications. UEFI uses unsigned OVMF (not Secure Boot).'
+            echo 'Not service/API, persistence, security, real-hardware or daily-use certification.'
+            if [ -f boot-evidence/result.json ]; then
+              echo '```json'
+              cat boot-evidence/result.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

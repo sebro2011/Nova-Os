@@ -14,6 +14,21 @@ name: Build NOVA OS Live ISO
 on:
   workflow_dispatch:
     inputs:
+      boot_test_only:
+        description: 'Only boot-test an existing release (skip ISO build and publishing)'
+        required: false
+        default: false
+        type: boolean
+      boot_test_release:
+        description: 'Existing ISO release for boot-test-only mode'
+        required: false
+        default: v2.0.0
+        type: string
+      boot_test_sha256:
+        description: 'Trusted expected ISO digest for boot-test-only mode'
+        required: false
+        default: b82949c0736c536f268a608ece048ef31cfcea7e92228c88f3eaa448b51fef13
+        type: string
       source_ref:
         description: 'Source tag/commit to build (empty uses selected workflow ref)'
         required: false
@@ -33,7 +48,17 @@ permissions:
   pull-requests: write
 
 jobs:
+  boot-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.boot_test_only
+    permissions:
+      contents: read
+    uses: ./.github/workflows/boot-test-iso.yml
+    with:
+      release_tag: ${{ inputs.boot_test_release }}
+      iso_sha256: ${{ inputs.boot_test_sha256 }}
+
   build:
+    if: github.event_name != 'workflow_dispatch' || !inputs.boot_test_only
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
