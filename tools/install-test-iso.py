@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Install NOVA into a disposable QEMU disk, then test login and file persistence.
+
+The only writable guest disk is a new temporary qcow2 file created by this
+program. The ISO is attached read-only as optical media; host block devices and
+networking are never passed to QEMU. Requires QEMU, Tesseract, Pillow and OVMF
+for UEFI runs. This is an automated VM acceptance test, not hardware certification.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+
+TEST_NOVA_PASSWORD = 'nova-test-login-2026'
+TEST_ADMIN_NAME = 'smokeadmin'
+TEST_ADMIN_PASSWORD = 'nova-test-admin-2026'
+PERSISTENCE_FILE = 'installpersistcheck'
+
+
+def desktop_visible(text):
+    words = set(text.lower().split())
+    return 'nova' in words and 'desktop' in words and len(words & {'files', 'terminal', 'notes'}) >= 2
+
+
+def qcode_for(character):
+    """Return QEMU qcodes for one printable US-layout ASCII character."""
+    if 'a' <= character <= 'z' or '0' <= character <= '9':
+        return [character]
+    if 'A' <= character <= 'Z':
+        return ['shift', character.lower()]
+    direct = {
+        ' ': 'spc', '-': 'minus', '/': 'slash', '.': 'dot', ';': 'semicolon',
+        "'": 'apostrophe', '=': 'equal', ',': 'comma', '\\': 'backslash',
+        '[': 'bracket_left', ']': 'bracket_right',
+    }
+    if character in direct:
+        return [direct[character]]
+    shifted = {
+        '_': 'minus', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5',
+        '^': '6', '&': '7', '*': '8', '(': '9', ')': '0', '+': 'equal',
+        ':': 'semicolon', '"': 'apostrophe', '<': 'comma', '>': 'dot',
+        '?': 'slash', '|': 'backslash', '{': 'bracket_left', '}': 'bracket_right',
+    }
+    if character in shifted:
+        return ['shift', shifted[character]]
+    raise ValueError(f'Unsupported keyboard character: {character!r}')
+
+
+class QMP:
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(20)
+        self.sock.connect(str(path))
+        self.stream = self.sock.makefile('rwb')
+        self.events = []
+        json.loads(self.stream.readline())
+        self.execute('qmp_capabilities')
+
+    def execute(self, name, arguments=None):
+        self.stream.write((json.dumps({'execute': name, 'arguments': arguments or {}}) + '\n').encode())
+        self.stream.flush()
+        while True:
+            line = self.stream.readline()
+            if not line:
+                raise RuntimeError('QMP connection closed')
+            result = json.loads(line)
+            if 'event' in result:
+                self.events.append(result['event'])
+                continue
+            if 'error' in result:
+                raise RuntimeError(result['error'])
+            if 'return' in result:
+                return result['return']
+
+    def key(self, *key_names):
+        self.execute('send-key', {'keys': [{'type': 'qcode', 'data': name} for name in key_names],
+                     'hold-time': 80})
+
+    def text(self, value):
+        for character in value:
+            self.key(*qcode_for(character))
+        self.key('ret')
+
+    def close(self):
+        self.stream.close()
+        self.sock.close()
+
+
+class InstallerRun:
+    def __init__(self, qmp, work, evidence):
+        self.qmp = qmp
+        self.work = work
+        self.evidence = evidence
+        self.frame_number = 0
+        self.last_ocr = None
+
+    def capture(self, keep=False):
+        ppm = self.work / 'screen.ppm'
+        self.qmp.execute('screendump', {'filename': str(ppm)})
+        result = subprocess.run(['tesseract', str(ppm), 'stdout', '--psm', '11'],
+                                check=True, capture_output=True, text=True, timeout=30)
+        text = result.stdout
+        if text != self.last_ocr:
+            with (self.evidence / 'ocr.log').open('a', encoding='utf-8') as log:
+                log.write(f'\n--- {int(time.monotonic())} ---\n{text[:5000]}')
+            self.last_ocr = text
+        if keep:
+            from PIL import Image
+            path = self.evidence / f'stage-{self.frame_number:02d}.png'
+            with Image.open(ppm) as image:
+                image.save(path)
+            path.with_suffix('.txt').write_text(text, encoding='utf-8')
+            self.frame_number += 1
+        return text
+
+    def wait_for(self, description, predicate, timeout, interval=2):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            text = self.capture()
+            if predicate(text.lower()):
+                self.capture(keep=True)
+                print(f'PASS: saw {description}', flush=True)
+                return text
+            time.sleep(interval)
+        raise RuntimeError(f'Timed out waiting for {description}; inspect ocr.log and stage screenshots')
+
+    def login(self, username, password, timeout=240):
+        self.wait_for(f'{username} login prompt', lambda text: 'login:' in text, timeout)
+        self.qmp.text(username)
+        self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
+        self.qmp.text(password)
+
+    def switch_vt(self, number):
+        self.qmp.key('ctrl', 'alt', f'f{number}')
+
+
+def wait_for_qmp(path, process, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f'QEMU exited early with status {process.returncode}')
+        if path.exists():
+            return QMP(path)
+        time.sleep(0.2)
+    raise RuntimeError('QEMU did not create its QMP socket')
+
+
+def run_test(iso, iso_sha256, firmware, evidence, timeout):
+    from PIL import Image  # fail early with a useful dependency error
+    del Image
+    code = None
+    variables = None
+    if firmware == 'uefi':
+        code = Path('/usr/share/OVMF/OVMF_CODE_4M.fd')
+        variables = Path('/usr/share/OVMF/OVMF_VARS_4M.fd')
+        if not code.is_file() or not variables.is_file():
+            raise RuntimeError('OVMF 4M firmware files are required for the UEFI test')
+
+    with tempfile.TemporaryDirectory(prefix='nova-install-qemu-') as temp_dir:
+        work = Path(temp_dir)
+        disk = work / 'nova-disposable.qcow2'
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(disk), '24G'],
+                       check=True, capture_output=True, text=True)
+        if not disk.is_file() or disk.is_symlink():
+            raise RuntimeError('Disposable disk creation did not produce a regular file')
+        command = ['qemu-system-x86_64', '-machine', 'q35', '-m', '4096', '-smp', '2',
+                   '-accel', 'kvm' if os.access('/dev/kvm', os.R_OK | os.W_OK) else 'tcg',
+                   # CD-ROM is used for this one boot only; installed disk is the normal boot target.
+                   '-boot', 'once=d,order=c', '-drive', f'file={disk},if=virtio,format=qcow2',
+                   '-cdrom', str(iso), '-nic', 'none', '-vga', 'std', '-display', 'none',
+                   '-monitor', 'none', '-serial', f'file:{evidence / "serial.log"}',
+                   '-qmp', f'unix:{work / "qmp.sock"},server=on,wait=off']
+        if firmware == 'uefi':
+            shutil.copyfile(variables, work / 'vars.fd')
+            command += ['-drive', f'if=pflash,format=raw,readonly=on,file={code}',
+                        '-drive', f'if=pflash,format=raw,file={work / "vars.fd"}']
+        result = {'firmware': firmware, 'iso_sha256': iso_sha256, 'installed': False,
+                  'daily_login': False, 'desktop_detected': False, 'file_created': False,
+                  'rebooted': False, 'file_persisted': False,
+                  'method': 'fresh temporary qcow2 disk, optical ISO, no host block devices, no network',
+                  'limits': 'Disposable VM acceptance only; not real-hardware, Secure Boot, or release certification.'}
+        (evidence / 'qemu-command.json').write_text(json.dumps(command, indent=2) + '\n')
+        qmp = None
+        process = None
+        started = time.monotonic()
+        try:
+            with (evidence / 'qemu.log').open('wb') as qemu_log:
+                process = subprocess.Popen(command, stdout=qemu_log, stderr=subprocess.STDOUT)
+                qmp = wait_for_qmp(work / 'qmp.sock', process)
+                run = InstallerRun(qmp, work, evidence)
+
+                # Wait for the menu instead of racing GRUB's timeout. The installer is entry 4.
+                run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
+                for _ in range(3):
+                    qmp.key('down')
+                qmp.key('ret')
+
+                run.wait_for('installer welcome dialog', lambda text: 'welcome to the nova os installer' in text, 600)
+                qmp.key('ret')
+                run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
+                qmp.key('ret')
+                run.wait_for('selected-disk confirmation', lambda text: 'really erase' in text, 60)
+                qmp.key('y'); qmp.key('ret')
+
+                run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
+                qmp.text(TEST_ADMIN_NAME)
+                run.wait_for('daily password prompt', lambda text: 'daily nova login passphrase:' in text, 45)
+                qmp.text(TEST_NOVA_PASSWORD)
+                run.wait_for('daily password confirmation', lambda text: 'repeat passphrase:' in text, 45)
+                qmp.text(TEST_NOVA_PASSWORD)
+                run.wait_for('administrator password prompt', lambda text: 'separate administrator passphrase:' in text, 45)
+                qmp.text(TEST_ADMIN_PASSWORD)
+                run.wait_for('administrator password confirmation', lambda text: 'repeat passphrase:' in text, 45)
+                qmp.text(TEST_ADMIN_PASSWORD)
+                run.wait_for('final erase confirmation', lambda text: 'type erase' in text, 60)
+                qmp.text('ERASE')
+
+                # Give the disk copy/GRUB install a generous ceiling; any failure is retained in logs.
+                run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
+                result['installed'] = True
+                qmp.key('ret')
+                run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
+                reset_count = sum(event.get('event') == 'RESET' for event in qmp.events)
+                qmp.key('y'); qmp.key('ret')
+                run.wait_for('first system reset', lambda _text: sum(event.get('event') == 'RESET' for event in qmp.events) > reset_count, 180)
+                run.wait_for('installed tty login prompt', lambda text: 'login:' in text, 600)
+                run.login('nova', TEST_NOVA_PASSWORD)
+                run.wait_for('installed NOVA desktop', desktop_visible, 360)
+                result['daily_login'] = True
+                result['desktop_detected'] = True
+
+                # Create the marker as the unprivileged daily account on tty2.
+                run.switch_vt(2)
+                run.wait_for('daily-user tty2 login prompt', lambda text: 'login:' in text, 60)
+                run.login('nova', TEST_NOVA_PASSWORD, 90)
+                qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
+                run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
+                result['file_created'] = True
+                qmp.text('sync; echo filesynced')
+                run.wait_for('file synchronized to disk', lambda text: 'filesynced' in text, 30)
+
+                # Use the separate installed administrator's password-authenticated sudo to reboot.
+                run.switch_vt(3)
+                run.wait_for('administrator tty3 login prompt', lambda text: 'login:' in text, 60)
+                run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
+                qmp.text('sudo reboot')
+                run.wait_for('administrator sudo password prompt', lambda text: 'password for smokeadmin' in text, 30)
+                reset_count = sum(event.get('event') == 'RESET' for event in qmp.events)
+                qmp.text(TEST_ADMIN_PASSWORD)
+                run.wait_for('second system reset', lambda _text: sum(event.get('event') == 'RESET' for event in qmp.events) > reset_count, 180)
+                result['rebooted'] = True
+
+                run.wait_for('post-reboot installed tty login prompt', lambda text: 'login:' in text, 600)
+                run.login('nova', TEST_NOVA_PASSWORD)
+                run.wait_for('post-reboot NOVA desktop', desktop_visible, 360)
+                run.switch_vt(2)
+                run.wait_for('post-reboot file-check login prompt', lambda text: 'login:' in text, 60)
+                run.login('nova', TEST_NOVA_PASSWORD, 90)
+                qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
+                run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
+                final_text = run.capture(keep=True).lower()
+                if 'persistok' not in final_text:
+                    raise RuntimeError('Persistence check did not confirm the marker file after reboot')
+                result['file_persisted'] = True
+                result['elapsed_seconds'] = round(time.monotonic() - started)
+                print(f'{firmware}: installer, login, desktop, reboot and file persistence passed', flush=True)
+        except Exception as error:
+            result['error'] = str(error)
+            raise
+        finally:
+            if qmp:
+                qmp.close()
+            if process and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            result['elapsed_seconds'] = round(time.monotonic() - started)
+            (evidence / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--iso', type=Path, required=True)
+    parser.add_argument('--sha256', required=True)
+    parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--timeout', type=int, default=2400,
+                        help='maximum seconds for the installation-completion stage')
+    args = parser.parse_args()
+    iso = args.iso.resolve(strict=True)
+    evidence = args.output.resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
+    with iso.open('rb') as image:
+        actual = hashlib.file_digest(image, 'sha256').hexdigest()
+    if not re.fullmatch(r'[a-fA-F0-9]{64}', args.sha256) or actual != args.sha256.lower():
+        raise SystemExit('ISO digest mismatch; refusing to boot')
+    try:
+        run_test(iso, actual, args.firmware, evidence, args.timeout)
+    except Exception:
+        result_path = evidence / 'result.json'
+        if result_path.exists():
+            result = json.loads(result_path.read_text())
+        else:
+            result = {'firmware': args.firmware, 'iso_sha256': actual,
+                      'error': 'VM test failed before the result report was written'}
+        result['iso_sha256'] = actual
+        result['failed'] = True
+        result_path.write_text(json.dumps(result, indent=2) + '\n')
+        raise
+
+
+if __name__ == '__main__':
+    main()

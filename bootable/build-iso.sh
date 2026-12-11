@@ -108,14 +108,26 @@ cat > "${ROOTFS}/etc/hosts" <<'EOF'
 EOF
 
 overlay_copy() {
-	# Copy bootable/rootfs/* over the freshly bootstrapped system.
-	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar -xf -)
+	# Copy bootable/rootfs/* over the freshly bootstrapped system. Never import
+	# checkout ownership: all files in a GitHub workspace may belong to the
+	# runner UID, which is not a meaningful owner inside the installed OS.
+	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar --no-same-owner -xf -)
 }
 # Read-only preflight: never copy a misplaced private/malformed key into an ISO.
 # Empty development trust is allowed, but signed release publishing fails closed.
 NOVA_UPDATE_KEY_DIR="${REPO_ROOT}/bootable/rootfs/usr/share/nova/update-keys" \
     python3 -I "${REPO_ROOT}/bootable/rootfs/usr/local/sbin/nova-update" --validate-keys
 overlay_copy
+# sudo rejects included policy files unless both the directory and files are
+# root-owned. Explicitly set this security boundary even though overlay_copy
+# also prevents checkout UID metadata from entering the image.
+chown root:root "${ROOTFS}/etc/sudoers.d"
+chmod 0755 "${ROOTFS}/etc/sudoers.d"
+for rule in nova-install nova-update nova-system; do
+	test -f "${ROOTFS}/etc/sudoers.d/${rule}"
+	chown root:root "${ROOTFS}/etc/sudoers.d/${rule}"
+	chmod 0440 "${ROOTFS}/etc/sudoers.d/${rule}"
+done
 chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -158,7 +170,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	curl ca-certificates gnupg \
 	network-manager pipewire-audio wireplumber \
 	sudo xterm rsync parted dosfstools whiptail python3 python3-dbus policykit-1 openssl \
-	grub-efi-amd64-bin grub-pc-bin efibootmgr
+	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.
 # Services cannot start in this chroot, so restore working build-time DNS.
@@ -238,6 +250,7 @@ python3 -m json.tool /usr/share/nova/native-apps.json >/dev/null
 test -x /usr/bin/flatpak
 test -x /usr/bin/dbus-run-session
 test -x /usr/local/sbin/nova-install
+command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing (expected from grub2-common)' >&2; exit 1; }
 test -x /usr/local/sbin/nova-account-setup
 python3 -m py_compile /usr/local/sbin/nova-account-setup
 test -x /usr/local/sbin/nova-update
@@ -260,6 +273,10 @@ test -f /etc/sudoers.d/nova-system
 chmod 440 /etc/sudoers.d/nova-install
 chmod 440 /etc/sudoers.d/nova-update
 chmod 440 /etc/sudoers.d/nova-system
+test "$(stat -c '%U:%G:%a' /etc/sudoers.d)" = root:root:755
+for rule in nova-install nova-update nova-system; do
+	test "$(stat -c '%U:%G:%a' "/etc/sudoers.d/${rule}")" = root:root:440
+done
 test -s /etc/nova-os-version
 firefox --version
 compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }

@@ -20,7 +20,12 @@ on:
         default: ''
         type: string
       test_after_build:
-        description: 'Boot-test the fresh build in BIOS and UEFI (no publishing unless explicitly requested)'
+        description: 'Optical-boot the fresh build in BIOS and UEFI (no publishing unless explicitly requested)'
+        required: false
+        default: false
+        type: boolean
+      test_install_after_build:
+        description: 'Install into new disposable QEMU disks, then test login, reboot and file persistence (BIOS + UEFI)'
         required: false
         default: false
         type: boolean
@@ -115,6 +120,63 @@ jobs:
       artifact_name: nova-os-live-iso
       iso_sha256: ${{ needs.build.outputs.iso_sha256 }}
 
+  install-built-iso:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.test_install_after_build && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install VM and OCR tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr python3-pil acl
+          if [ -e /dev/kvm ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: nova-os-live-iso
+          path: iso-download
+      - name: Install into disposable disk and verify login, reboot, persistence
+        env:
+          ISO_SHA256: ${{ needs.build.outputs.iso_sha256 }}
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          python3 tools/install-test-iso.py --iso iso-download/nova-os-live.iso \
+            --sha256 "$ISO_SHA256" --firmware "$FIRMWARE" --timeout 2400 \
+            --output "install-evidence/${FIRMWARE}"
+      - name: Upload installer evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-install-${{ matrix.firmware }}-${{ github.run_id }}
+          path: install-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Summarize installer acceptance scope
+        if: always()
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+        run: |
+          {
+            echo '## NOVA disposable-disk installation test (${{ matrix.firmware }})'
+            echo 'The guest disk is a fresh temporary qcow2 file; the ISO is optical media; host block devices and networking are not attached.'
+            echo 'A pass requires installer completion, daily nova login + desktop, unprivileged file creation, password-authenticated admin reboot, second login, and file persistence.'
+            echo 'This is disposable-VM acceptance evidence, not real-hardware, Secure Boot, or release certification.'
+            if [ -f "install-evidence/${FIRMWARE}/result.json" ]; then
+              echo '```json'
+              cat "install-evidence/${FIRMWARE}/result.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish-tested-iso:
     needs: [build, boot-built-iso]
     if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && inputs.publish_tested_release != ''
@@ -164,7 +226,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Prevent publishing in fresh test mode
-        if: inputs.test_after_build
+        if: inputs.test_after_build || inputs.test_install_after_build
         env:
           UPLOAD_RELEASE: ${{ inputs.upload_release }}
         run: '[[ -z "$UPLOAD_RELEASE" ]] || { echo "Test mode cannot publish a release" >&2; exit 1; }'

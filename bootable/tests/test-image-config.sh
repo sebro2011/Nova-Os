@@ -43,6 +43,13 @@ assert 'signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg' in chroot
 assert 'Pin-Priority: 1000' in chroot
 assert 'systemd-resolved.service' in chroot
 assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
+assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
+assert "command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing" in chroot
+assert 'tar --no-same-owner -xf -' in builder
+assert 'chown root:root "${ROOTFS}/etc/sudoers.d"' in builder
+assert 'chmod 0440 "${ROOTFS}/etc/sudoers.d/${rule}"' in builder
+assert "stat -c '%U:%G:%a' /etc/sudoers.d)\" = root:root:755" in chroot
+assert "stat -c '%U:%G:%a' \"/etc/sudoers.d/${rule}\")\" = root:root:440" in chroot
 assert 'exec dbus-run-session -- openbox-session' in chroot
 assert 'test -x /usr/local/sbin/nova-native-apps.py' in chroot
 # Disk installation needs a copy of /boot INSIDE the squashfs, not only on the ISO.
@@ -147,6 +154,17 @@ assert "digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST']" in work
 assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
 assert 'Test mode cannot publish a release' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
+assert 'test_install_after_build' in workflow and 'install-built-iso:' in workflow
+assert 'firmware: [bios, uefi]' in workflow and 'timeout-minutes: 60' in workflow
+assert 'Prevent publishing in fresh test mode' in workflow
+installer_test = (root / 'tools/install-test-iso.py').read_text()
+assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
+assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test
+assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
+assert "'-boot', 'once=d,order=c'" in installer_test
+assert 'login, reboot and file persistence' in workflow
+assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test
+assert 'desktop_visible' in installer_test and "run.login('nova', TEST_NOVA_PASSWORD)" in installer_test
 assert 'out/image-source.json' in workflow
 image_step = workflow.split('      - name: Build the live ISO\n', 1)[1].split('      - name:', 1)[0]
 assert image_step.index('mkdir -p out') < image_step.index('sudo UBUNTU_SUITE=')

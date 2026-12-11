@@ -1,0 +1,38 @@
+"""Pure logic checks for the disposable-QEMU installer test helper."""
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import unittest
+
+path = Path(__file__).resolve().parents[2] / 'tools/install-test-iso.py'
+loader = importlib.machinery.SourceFileLoader('install_test_iso', str(path))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+installer_test = importlib.util.module_from_spec(spec)
+loader.exec_module(installer_test)
+
+
+class InstallerTestHelperTests(unittest.TestCase):
+    def test_only_expected_desktop_ocr_is_accepted(self):
+        self.assertTrue(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
+        self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
+        self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files'))
+
+    def test_keyboard_mapping_supports_installer_and_shell_input(self):
+        self.assertEqual(installer_test.qcode_for('a'), ['a'])
+        self.assertEqual(installer_test.qcode_for('A'), ['shift', 'a'])
+        self.assertEqual(installer_test.qcode_for('_'), ['shift', 'minus'])
+        self.assertEqual(installer_test.qcode_for('/'), ['slash'])
+        self.assertEqual(installer_test.qcode_for('&'), ['shift', '7'])
+        with self.assertRaises(ValueError):
+            installer_test.qcode_for('\n')
+
+    def test_test_credentials_are_only_synthetic_and_meet_installer_policy(self):
+        self.assertRegex(installer_test.TEST_ADMIN_NAME, r'^[a-z][a-z0-9_-]{0,30}$')
+        for password in (installer_test.TEST_NOVA_PASSWORD, installer_test.TEST_ADMIN_PASSWORD):
+            self.assertGreaterEqual(len(password), 12)
+            self.assertLessEqual(len(password.encode()), 256)
+            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in password))
+
+
+if __name__ == '__main__':
+    unittest.main()
