@@ -130,7 +130,14 @@ def main():
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-        (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+        report = json.dumps(result, indent=2) + '\n'
+        (out / 'result.json').write_text(report)
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            frames = sorted(out.glob('screen-*.txt'))
+            for frame in frames[-2:]:
+                report += '\n' + frame.name + '\n' + frame.read_text()[:6000]
+            escaped = report.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+            print('::notice title=NOVA boot evidence::' + escaped, flush=True)
 
 
 if __name__ == '__main__':

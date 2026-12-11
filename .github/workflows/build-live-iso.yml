@@ -14,6 +14,11 @@ name: Build NOVA OS Live ISO
 on:
   workflow_dispatch:
     inputs:
+      boot_diagnostics_run:
+        description: 'Read-only: inspect boot artifacts from this run ID instead of building/testing'
+        required: false
+        default: ''
+        type: string
       boot_test_only:
         description: 'Only boot-test an existing release (skip ISO build and publishing)'
         required: false
@@ -48,8 +53,41 @@ permissions:
   pull-requests: write
 
 jobs:
+  boot-diagnostics:
+    if: github.event_name == 'workflow_dispatch' && inputs.boot_diagnostics_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Validate run ID
+        env:
+          RUN_ID: ${{ inputs.boot_diagnostics_run }}
+        run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.boot_diagnostics_run }}
+          pattern: nova-boot-*
+          path: evidence
+      - name: Expose compact evidence in check annotations
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for result in sorted(Path('evidence').glob('*/result.json')):
+              frames = sorted(result.parent.glob('screen-*.txt'))
+              text = result.read_text()
+              for frame in frames[-2:]:
+                  text += '\n' + frame.name + '\n' + frame.read_text()[:6000]
+              # Workflow command escaping: artifact text cannot inject commands.
+              escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=' + result.parent.name + '::' + escaped)
+          PY
+
   boot-test:
-    if: github.event_name == 'workflow_dispatch' && inputs.boot_test_only
+    if: github.event_name == 'workflow_dispatch' && inputs.boot_test_only && inputs.boot_diagnostics_run == ''
     permissions:
       contents: read
     uses: ./.github/workflows/boot-test-iso.yml
@@ -58,7 +96,7 @@ jobs:
       iso_sha256: ${{ inputs.boot_test_sha256 }}
 
   build:
-    if: github.event_name != 'workflow_dispatch' || !inputs.boot_test_only
+    if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
