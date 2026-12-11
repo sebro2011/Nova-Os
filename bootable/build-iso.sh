@@ -335,9 +335,11 @@ mkdir -p "${ISO_ROOT}/boot/grub"
 # remain the regular NOVA desktop and the installer still requires confirmations.
 GRUB_DEFAULT=nova-live
 GRUB_TIMEOUT=5
+INSTALL_TEST_KERNEL_ARG=
 if [[ "${NOVA_INSTALLER_TEST_DEFAULT:-0}" == 1 ]]; then
 	GRUB_DEFAULT=nova-installer
 	GRUB_TIMEOUT=30
+	INSTALL_TEST_KERNEL_ARG=nova.install.test=1
 fi
 cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<EOF
 set default=${GRUB_DEFAULT}
@@ -359,7 +361,7 @@ menuentry "NOVA OS Live (persistent session)" --id=nova-persistence {
 }
 
 menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer {
-	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1
+	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash nova.install=1 ${INSTALL_TEST_KERNEL_ARG}
 	initrd /live/initrd.img
 }
 EOF

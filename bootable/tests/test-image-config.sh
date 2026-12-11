@@ -45,6 +45,8 @@ assert 'systemd-resolved.service' in chroot
 assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
 assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
 assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'GRUB_DEFAULT=nova-installer' in builder
+assert 'INSTALL_TEST_KERNEL_ARG=nova.install.test=1' in builder
+assert "grep -qw 'nova.install.test=1' /proc/cmdline" in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert 'GRUB_TIMEOUT=30' in builder and 'set timeout=${GRUB_TIMEOUT}' in builder
 assert "grep -Fxq 'set default=nova-installer'" in builder
 assert "grep -Fxq 'set timeout=30'" in builder
@@ -149,6 +151,7 @@ assert 'NOVA_INSTALLER_TEST_DEFAULT: ${{ inputs.test_install_after_build' in wor
 assert 'Verify installer-test GRUB entry was included in ISO' in workflow
 assert "grep -Fx 'set default=nova-installer' /tmp/nova-test-grub.cfg" in workflow
 assert "grep -Fx 'set timeout=30' /tmp/nova-test-grub.cfg" in workflow
+assert "grep -F 'nova.install=1 nova.install.test=1' /tmp/nova-test-grub.cfg" in workflow
 assert "'installer_test_default'" in workflow and "--installer-default" in workflow
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
 assert '.manifest.json.sig' in workflow
@@ -172,6 +175,7 @@ assert 'qemu-system-x86 qemu-utils ovmf' in workflow
 assert 'Prevent publishing in fresh test mode' in workflow
 assert 'installer-diagnostics:' in workflow and 'inputs.installer_diagnostics_run' in workflow
 assert "glob('**/result.json')" in workflow and 'Final OCR frames' in workflow
+assert "serial = result.parent / 'serial.log'" in workflow and 'Installer serial tail' in workflow
 installer_test = (root / 'tools/install-test-iso.py').read_text()
 assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
 assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test

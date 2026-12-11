@@ -17,7 +17,13 @@ set -euo pipefail
 
 export DIALOGRC=/dev/null
 LOG=/var/log/nova-install.log
-exec > >(tee "$LOG") 2>&1
+if grep -qw 'nova.install.test=1' /proc/cmdline && [[ -c /dev/ttyS0 && -w /dev/ttyS0 ]]; then
+	# Test-only diagnostics: mirror installer progress to the disposable VM's
+	# serial capture so failures after whiptail closes are still attributable.
+	exec > >(tee "$LOG" /dev/ttyS0) 2>&1
+else
+	exec > >(tee "$LOG") 2>&1
+fi
 
 fatal() {
 	whiptail --title "NOVA OS Installer" --msgbox "ERROR: $*\n\nSee $LOG for details." 12 70 || true

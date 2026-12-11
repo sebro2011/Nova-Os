@@ -141,6 +141,9 @@ jobs:
                   text += '\nFinal OCR frames:\n' + ocr.read_text()[-2400:]
               for frame in sorted(result.parent.glob('stage-*.txt'))[-1:]:
                   text += '\n' + frame.name + '\n' + frame.read_text()[:800]
+              serial = result.parent / 'serial.log'
+              if serial.exists():
+                  text += '\nInstaller serial tail:\n' + serial.read_text(errors='replace')[-3500:]
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
           PY
@@ -401,6 +404,7 @@ jobs:
           grep -Fx 'set default=nova-installer' /tmp/nova-test-grub.cfg
           grep -Fx 'set timeout=30' /tmp/nova-test-grub.cfg
           grep -F 'menuentry "NOVA OS — Install to disk (ERASES THE TARGET DISK)" --id=nova-installer' /tmp/nova-test-grub.cfg
+          grep -F 'nova.install=1 nova.install.test=1' /tmp/nova-test-grub.cfg
 
       - name: Record fresh image checksum and source provenance
         id: provenance
