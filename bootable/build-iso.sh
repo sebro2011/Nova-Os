@@ -109,7 +109,8 @@ EOF
 
 overlay_copy() {
 	# Copy bootable/rootfs/* over the freshly bootstrapped system.
-	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar -xf -)
+	source "${REPO_ROOT}/bootable/lib/rootfs-overlay.sh"
+	nova_rootfs_overlay_archive "${REPO_ROOT}/bootable/rootfs" | (cd "${ROOTFS}" && tar -xf -)
 }
 # Read-only preflight: never copy a misplaced private/malformed key into an ISO.
 # Empty development trust is allowed, but signed release publishing fails closed.
@@ -268,6 +269,10 @@ test -f /usr/lib/firefox/distribution/policies.json
 python3 -c 'import json; p=json.load(open("/usr/lib/firefox/distribution/policies.json"))["policies"]; assert p["SkipTermsOfUse"] is True and p["UserMessaging"]["SkipOnboarding"] is True'
 nginx -t
 visudo -cf /etc/sudoers
+# Source checkout ownership must never leak into privileged image paths.
+for protected in /etc/sudoers.d /etc/sudoers.d/nova-install /usr/local/sbin /usr/local/sbin/nova-install /usr/local/sbin/nova-account-setup; do
+    [[ "$(stat -c '%u:%g' "$protected")" == 0:0 ]] || { echo "ERROR: non-root image ownership: $protected" >&2; exit 1; }
+done
 
 # Live systems must not require fsck or passwords on first boot.
 # Ensure the live-boot hooks made it into the initramfs.

@@ -15,9 +15,14 @@ on:
         required: true
   workflow_call:
     inputs:
+      artifact_name:
+        type: string
+        required: false
+        default: ''
       release_tag:
         type: string
-        required: true
+        required: false
+        default: ''
       iso_sha256:
         type: string
         required: true
@@ -44,6 +49,7 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
       - name: Fetch and verify unchanged release ISO
+        if: inputs.artifact_name == ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -56,6 +62,23 @@ jobs:
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,targetCommitish,assets > install-evidence/release.json
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --dir iso-download
           printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
+      - name: Download fresh same-run test image
+        if: inputs.artifact_name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: iso-download
+      - name: Verify selected image and retain source provenance
+        env:
+          ISO_SHA256: ${{ inputs.iso_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$ISO_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || exit 1
+          mkdir -p install-evidence
+          printf '%s  iso-download/nova-os-live.iso\n' "$ISO_SHA256" | sha256sum --check
+          if [ -f iso-download/image-source.json ]; then
+            cp iso-download/image-source.json install-evidence/image-source.json
+          fi
       - name: Real installer, password login, guest reboot and file persistence
         env:
           ISO_SHA256: ${{ inputs.iso_sha256 }}

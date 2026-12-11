@@ -131,6 +131,9 @@ class VM:
             finally:
                 if menu:
                     self.qmp.execute('cont')
+            if 'sudoers.d is owned by' in text:
+                self.screen(label + '-invalid-sudo-ownership', save=True)
+                raise RuntimeError('ISO sudoers directory has non-root ownership; refusing any authentication bypass')
             if predicate(text):
                 if menu:
                     self.key('up')
