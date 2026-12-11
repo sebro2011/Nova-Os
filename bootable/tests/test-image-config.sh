@@ -56,6 +56,13 @@ assert 'ln -s /run/systemd/resolve/stub-resolv.conf' in builder
 assert 'truncate -s 0 "${ROOTFS}/etc/machine-id"' in builder
 policies = json.loads((root / 'bootable/rootfs/usr/lib/firefox/distribution/policies.json').read_text())
 assert policies['policies']['DisableAppUpdate'] is True
+# OverrideFirstRunPage alone does not suppress modern Firefox Terms of Use.
+assert policies['policies']['SkipTermsOfUse'] is True
+assert policies['policies']['UserMessaging']['SkipOnboarding'] is True
+assert policies['policies']['OverrideFirstRunPage'] == ''
+assert policies['policies']['DisableTelemetry'] is True
+# Do not fix kiosk onboarding by disabling the browser sandbox.
+assert 'security.sandbox.content.level' not in policies['policies']['Preferences']
 startup = (root / 'bootable/rootfs/etc/xdg/openbox/autostart').read_text()
 assert 'firefox --kiosk --no-remote --profile /home/nova/.mozilla/nova' in startup
 assert 'mkdir -p /home/nova/.mozilla/nova' in startup
@@ -128,6 +135,27 @@ assert builder.index('--validate-keys') < builder.index('overlay_copy\n')
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
 assert '.manifest.json.sig' in workflow
+assert "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')" in workflow
+assert 'ref: ${{ inputs.source_ref || github.ref }}' in workflow
+assert 'Release/source commit mismatch; refusing upload' in workflow
+assert 'gh release upload "$RELEASE_TAG"' in workflow
+assert 'needs: build' in workflow and 'inputs.test_after_build' in workflow
+assert 'needs: [build, boot-built-iso]' in workflow
+assert "release['draft'] is True" in workflow
+assert "release['target_commitish'] == source['source_commit']" in workflow
+assert "digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST']" in workflow
+assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
+assert 'Test mode cannot publish a release' in workflow
+assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
+assert 'out/image-source.json' in workflow
+image_step = workflow.split('      - name: Build the live ISO\n', 1)[1].split('      - name:', 1)[0]
+assert image_step.index('mkdir -p out') < image_step.index('sudo UBUNTU_SUITE=')
+assert "if: always() && steps.iso_build.outcome == 'success'" in workflow
+boot_workflow = (root / '.github/workflows/boot-test-iso.yml').read_text()
+assert 'name: ${{ inputs.artifact_name }}' in boot_workflow
+assert 'sha256sum --check' in boot_workflow
+assert 'matrix:' in boot_workflow and 'firmware: [bios, uefi]' in boot_workflow
+assert 'SkipTermsOfUse' in chroot and 'SkipOnboarding' in chroot
 updater = (root / 'bootable/rootfs/usr/local/sbin/nova-update').read_text()
 assert 'verify_signature(manifest_path, signature_path)' in updater
 assert "'apiVersion': 2" in (root / 'bootable/rootfs/usr/local/sbin/nova-update-service.py').read_text()

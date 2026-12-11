@@ -264,6 +264,8 @@ test -s /etc/nova-os-version
 firefox --version
 compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }
 test -f /usr/lib/firefox/distribution/policies.json
+# Validate the installed package did not replace the managed kiosk policy.
+python3 -c 'import json; p=json.load(open("/usr/lib/firefox/distribution/policies.json"))["policies"]; assert p["SkipTermsOfUse"] is True and p["UserMessaging"]["SkipOnboarding"] is True'
 nginx -t
 visudo -cf /etc/sudoers
 
