@@ -247,7 +247,7 @@ class InstallerRun:
         self.qmp.key('ctrl', 'alt', f'f{number}')
         self.current_vt = number
 
-    def ensure_plasma_desktop(self, password, timeout=360):
+    def ensure_plasma_desktop(self, password, timeout=90):
         """Find the graphical session VT and authenticate only a visible greeter."""
         candidates = (7, 1, 2, 3, 4, 5, 6)
         deadline = time.monotonic() + timeout
@@ -299,6 +299,26 @@ class InstallerRun:
         self.capture(keep=True)
         excerpt = ' '.join(last_text.split())[:1800]
         raise RuntimeError(f'Could not find an authenticated NOVA desktop across VTs {candidates}; last screen OCR: {excerpt}')
+
+
+def installed_graphics_diagnostics(run, admin_password):
+    """Report why the installed graphical login did not start, without secrets."""
+    run.switch_vt(4)
+    run.login(TEST_ADMIN_NAME, admin_password, 90)
+    run.qmp.text('sudo -v')
+    run.wait_for('administrator sudo diagnostic password prompt',
+                 lambda text: sudo_password_prompt(text, TEST_ADMIN_NAME), 30)
+    run.qmp.text(admin_password)
+    run.wait_for('administrator sudo diagnostics shell',
+                 lambda text: 'smokeadmin@nova-os' in text.lower() and '$' in text, 30)
+    command = ('sudo systemctl is-active sddm; sudo systemctl status sddm --no-pager; '
+               'sudo journalctl -b -u sddm --no-pager -n 20; systemctl get-default; '
+               'ls -l /etc/systemd/system/default.target /etc/systemd/system/display-manager.service; '
+               'echo NOVADIAGDONE')
+    run.qmp.text(command)
+    run.wait_for('installed SDDM diagnostics complete',
+                 lambda text: 'novadiagdone' in text.lower(), 90)
+    return ' '.join(run.capture(keep=True).split())[:5000]
 
 
 def wait_for_qmp(path, process, timeout=30):
@@ -481,7 +501,14 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
                 result['daily_login'] = True
                 nova_tty = run.current_vt
-                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
+                try:
+                    run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
+                except RuntimeError as desktop_error:
+                    try:
+                        diagnostics = installed_graphics_diagnostics(run, TEST_ADMIN_PASSWORD)
+                    except RuntimeError as diagnostic_error:
+                        diagnostics = f'diagnostic collection failed: {diagnostic_error}'
+                    raise RuntimeError(f'{desktop_error}; installed display-manager diagnostics: {diagnostics}') from desktop_error
                 result['desktop_detected'] = True
 
                 # Create the marker as the unprivileged daily account on its authenticated getty.
