@@ -22,6 +22,7 @@ class InstallerTestHelperTests(unittest.TestCase):
     def test_login_detection_accepts_sddm_and_console_prompts(self):
         self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
+        self.assertTrue(installer_test.login_screen_visible('Password:', 'nova'))
         self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
