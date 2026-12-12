@@ -26,8 +26,21 @@ PERSISTENCE_FILE = 'installpersistcheck'
 
 
 def desktop_visible(text):
-    words = set(text.lower().split())
-    return 'nova' in words and 'desktop' in words and len(words & {'files', 'terminal', 'notes'}) >= 2
+    """Recognize a Plasma desktop from its panel/desktop labels, not a web UI."""
+    normalized = text.lower()
+    words = set(re.findall(r'[a-z]+', normalized))
+    plasma_panel = ('launcher' in words or 'applications' in words or 'plasma' in words)
+    desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
+    return plasma_panel and desktop_surface
+
+
+def login_screen_visible(text, username):
+    """Match either a text-console prompt or the KDE SDDM greeter."""
+    normalized = text.lower()
+    if 'login:' in normalized:
+        return True
+    words = set(re.findall(r'[a-z]+', normalized))
+    return username.lower() in words and bool(words & {'password', 'session', 'plasma', 'welcome', 'login'})
 
 
 def contains_phrases(text, *phrases):
@@ -111,9 +124,12 @@ class QMP:
         self.execute('send-key', {'keys': [{'type': 'qcode', 'data': name} for name in key_names],
                      'hold-time': 80})
 
-    def text(self, value):
+    def type_text(self, value):
         for character in value:
             self.key(*qcode_for(character))
+
+    def text(self, value):
+        self.type_text(value)
         self.key('ret')
 
     def close(self):
@@ -174,10 +190,27 @@ class InstallerRun:
         raise RuntimeError(f'Timed out waiting for serial event {description}; tail: {tail}')
 
     def login(self, username, password, timeout=240):
-        self.wait_for(f'{username} login prompt', lambda text: 'login:' in text, timeout)
-        self.qmp.text(username)
-        self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
-        self.qmp.text(password)
+        screen = self.wait_for(f'{username} console or SDDM login screen',
+                               lambda text: login_screen_visible(text, username), timeout)
+        if 'login:' in screen.lower():
+            self.qmp.text(username)
+            self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
+            self.qmp.text(password)
+            return
+
+        # SDDM selects the live/install user's tile by default on a fresh boot.
+        # If OCR shows that tile and its password prompt, authenticate it. On a
+        # username-entry greeter, fill username, tab to password, then submit.
+        normalized = screen.lower()
+        if username.lower() in normalized and 'password' in normalized:
+            self.qmp.type_text(password)
+            self.qmp.key('ret')
+        else:
+            self.qmp.key('ctrl', 'a')
+            self.qmp.type_text(username)
+            self.qmp.key('tab')
+            self.qmp.type_text(password)
+            self.qmp.key('ret')
 
     def switch_vt(self, number):
         self.qmp.key('ctrl', 'alt', f'f{number}')
@@ -342,7 +375,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 reset_count = reset_event_count(qmp.events)
                 qmp.key('y'); qmp.key('ret')
                 run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
-                run.wait_for('installed tty login prompt', lambda text: 'login:' in text, 600)
+                run.wait_for('installed SDDM or tty login screen', lambda text: login_screen_visible(text, 'nova'), 600)
                 run.login('nova', TEST_NOVA_PASSWORD)
                 run.wait_for('installed NOVA desktop', desktop_visible, 360)
                 result['daily_login'] = True
@@ -370,7 +403,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
 
-                run.wait_for('post-reboot installed tty login prompt', lambda text: 'login:' in text, 600)
+                run.wait_for('post-reboot SDDM or tty login screen', lambda text: login_screen_visible(text, 'nova'), 600)
                 run.login('nova', TEST_NOVA_PASSWORD)
                 run.wait_for('post-reboot NOVA desktop', desktop_visible, 360)
                 run.switch_vt(2)

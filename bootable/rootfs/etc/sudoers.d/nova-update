@@ -1,3 +1,0 @@
-# Interface updates use the fixed-action nova-update.service loopback bridge.
-# No passwordless sudo privilege is granted for the updater. In particular,
-# the unprivileged shell agent retains NoNewPrivileges=true.

@@ -1,11 +1,6 @@
 name: Build NOVA OS Live ISO
 
-# Produces bootable/out artifacts:
-#   nova-os-live.iso            hybrid BIOS/UEFI live image (Ubuntu 24.04 LTS + NOVA desktop)
-#   nova-os-live.iso.sha256     checksum
-#   nova-app-<tag>.tar.gz       NOVA web bundle for in-place updates (Settings → Updates)
-#   nova-app-<tag>.tar.gz.sha256  checksum
-#   nova-app-<tag>.tar.gz.manifest.json (+ .sig)  signed tag/name/size/digest
+# Produces an Ubuntu-based KDE Plasma PC ISO and its checksum/package manifest.
 #
 # Runs on GitHub-hosted runners because building the image needs root + Ubuntu
 # mirror access, which the project sandbox does not have. Triggered manually or
@@ -333,42 +328,10 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install
-        run: npm ci --no-audit --no-fund
-
-      - name: Verify (typecheck + lint + tests)
-        run: npm run typecheck && npm run lint && npm test
-
-      - name: Validate Ubuntu image configuration
+      - name: Validate KDE PC image configuration
         run: |
           bash bootable/tests/test-image-config.sh
           python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
-
-      - name: Build NOVA production bundle
-        run: npm run build
-
-      - name: Package NOVA app bundle for in-place updates (tags only)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          set -e
-          mkdir -p out
-          TAG="${GITHUB_REF_NAME}"
-          tar -czf "out/nova-app-${TAG}.tar.gz" -C dist .
-          (cd out && sha256sum "nova-app-${TAG}.tar.gz" > "nova-app-${TAG}.tar.gz.sha256")
-          ls -la out/
-
-      - name: Sign and verify release manifest against pinned image public keys
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          NOVA_UPDATE_SIGNING_KEY: ${{ secrets.NOVA_UPDATE_SIGNING_KEY }}
-        run: |
-          python3 tools/sign-nova-update.py --tag "$GITHUB_REF_NAME" \
-            --archive "out/nova-app-${GITHUB_REF_NAME}.tar.gz" --output-dir out
 
       - name: Install image build tooling
         run: |
@@ -376,7 +339,7 @@ jobs:
           sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
             grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
 
-      - name: Build the live ISO
+      - name: Build the live PC ISO
         id: iso_build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -387,7 +350,7 @@ jobs:
           mkdir -p out
           set +e
           sudo UBUNTU_SUITE=noble NOVA_INSTALLER_TEST_DEFAULT="$NOVA_INSTALLER_TEST_DEFAULT" \
-            SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
+            REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
           code=$?
           tail -n 120 /tmp/iso-build.log
           if [ "$code" -ne 0 ]; then
@@ -451,11 +414,11 @@ jobs:
             out/image-source.json
           retention-days: 14
 
-      - name: Attach ISO to a GitHub Release (tags only)
+      - name: Attach PC ISO to a GitHub Release (tags only)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json.sig" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest out/image-source.json --title "NOVA OS PC $GITHUB_REF_NAME" --generate-notes
 
       - name: Attach manual ISO build to an existing matching release
         if: github.event_name == 'workflow_dispatch' && inputs.upload_release != ''
@@ -469,4 +432,4 @@ jobs:
           [[ "$EXPECTED_SHA" == "$(git rev-parse HEAD)" ]] || { echo 'Release/source commit mismatch; refusing upload' >&2; exit 1; }
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           # No --clobber: never silently replace an existing ISO/checksum.
-          gh release upload "$RELEASE_TAG" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest --repo "$GITHUB_REPOSITORY"
+          gh release upload "$RELEASE_TAG" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest out/image-source.json --repo "$GITHUB_REPOSITORY"

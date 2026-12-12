@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Launch NOVA installer when requested by GRUB
+Exec=/usr/local/sbin/nova-live-installer-launcher
+OnlyShowIn=KDE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Installer GRUB entry boots into the ordinary KDE Plasma live session, then
+# opens the full-screen text installer in Konsole. Normal boots do nothing.
+set -eu
+if grep -qw 'nova.install=1' /proc/cmdline; then
+    exec konsole --fullscreen -e sudo /usr/local/sbin/nova-install
+fi

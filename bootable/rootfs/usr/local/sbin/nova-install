@@ -146,7 +146,7 @@ echo "installer: copying live system to $ROOT_PART (this takes a few minutes)"
 rsync -aAXHS --info=progress2 \
 	--exclude=/proc --exclude=/sys --exclude=/dev --exclude=/tmp --exclude=/run \
 	--exclude=/mnt --exclude=/target --exclude=/live \
-	--exclude=/home/nova/desktop-controls.log --exclude=/home/nova/firefox.log --exclude=/home/nova/native-apps.log --exclude=/home/nova/xinit.log \
+	--exclude=/home/nova/.cache --exclude=/home/nova/.local/share/kscreen \
 	--exclude=/var/log/nova-install.log \
 	/ "$TARGET"/
 
@@ -209,7 +209,7 @@ sync
 umount -R "$TARGET"
 echo "installer: done"
 
-whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot — Sign in on tty1 as nova using your daily passphrase to start NOVA. Use the separate administrator on another console for maintenance." 12 70 || true
+whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot. At the KDE Plasma login screen, sign in as nova with the daily passphrase you created. Use the separate administrator account when system administrator privileges are needed." 12 70 || true
 if whiptail --title "NOVA OS Installer" --yesno "Reboot now?" 8 40; then
 	reboot
 fi

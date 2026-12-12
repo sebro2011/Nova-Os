@@ -14,13 +14,13 @@ SPEC.loader.exec_module(SMOKE)
 
 
 class DesktopEvidenceTests(unittest.TestCase):
-    def test_desktop_positive(self):
-        self.assertTrue(SMOKE.desktop_visible('NOVA Desktop Search your universe\nFiles\nTerminal'))
-        self.assertTrue(SMOKE.desktop_visible('nova DESKTOP Notes Files'))
+    def test_kde_desktop_positive(self):
+        self.assertTrue(SMOKE.desktop_visible('Application Launcher\nHome\nTrash'))
+        self.assertTrue(SMOKE.desktop_visible('Plasma Home Trash'))
 
     def test_splash_grub_and_partial_desktop_rejected(self):
-        for text in ('', 'NOVA OS Live', 'NOVA Initializing', 'NOVA Desktop Files',
-                     'Desktop Files Terminal', 'NOVA Files Notes', 'NOVA Desktop Filesystem Terminal'):
+        for text in ('', 'NOVA OS Live', 'NOVA Initializing', 'Application Launcher',
+                     'NOVA Desktop Files', 'Desktop Files Terminal', 'Home Trash', 'Plasma Desktop'):
             with self.subTest(text=text):
                 self.assertFalse(SMOKE.desktop_visible(text))
 

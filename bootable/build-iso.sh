@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 #
-# Build nova-os-live.iso — a bootable Ubuntu-based live image that starts NOVA
-# fullscreen (Firefox kiosk) with no user interaction required.
+# Build nova-os-live.iso — a bootable Ubuntu-based PC operating system with KDE Plasma.
 #
 # Requirements (Ubuntu 24.04 host recommended):
 #   sudo apt-get update
 #   sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
 #       grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
-#   Node.js 22+ and npm (to produce the NOVA production build; skipped if dist/ exists)
-#
 # Run as root:
 #   sudo bootable/build-iso.sh
 #
@@ -20,7 +17,6 @@
 #   UBUNTU_MIRROR   Ubuntu archive mirror (default: https://archive.ubuntu.com/ubuntu)
 #   UBUNTU_SECURITY_MIRROR security pocket mirror
 #   UBUNTU_KEYRING  host Ubuntu archive keyring path
-#   SKIP_NOVA_BUILD=1  use the existing dist/ without rebuilding it
 
 set -euo pipefail
 
@@ -46,14 +42,6 @@ die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 for tool in debootstrap mksquashfs xorriso grub-mkrescue mountpoint; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing '$tool' — install debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates"
 done
-
-# ---------------------------------------------------------------- NOVA build
-if [[ "${SKIP_NOVA_BUILD:-0}" != "1" && ! -d "${REPO_ROOT}/dist" ]]; then
-	log "Building NOVA production bundle (npm ci && npm run build)"
-	command -v npm >/dev/null 2>&1 || die "npm not found; build dist/ first or install Node.js 22+"
-	(cd "${REPO_ROOT}" && npm ci --no-audit --no-fund && npm run build)
-fi
-[[ -f "${REPO_ROOT}/dist/index.html" ]] || die "${REPO_ROOT}/dist/index.html missing — run 'npm run build' first or set SKIP_NOVA_BUILD=1 with a valid dist/"
 
 # ------------------------------------------------------------------- layout
 ROOTFS="${WORK_DIR}/rootfs"
@@ -114,63 +102,43 @@ overlay_copy() {
 	# runner UID, which is not a meaningful owner inside the installed OS.
 	(cd "${REPO_ROOT}/bootable/rootfs" && tar -cf - .) | (cd "${ROOTFS}" && tar --no-same-owner -xf -)
 }
-# Read-only preflight: never copy a misplaced private/malformed key into an ISO.
-# Empty development trust is allowed, but signed release publishing fails closed.
-NOVA_UPDATE_KEY_DIR="${REPO_ROOT}/bootable/rootfs/usr/share/nova/update-keys" \
-    python3 -I "${REPO_ROOT}/bootable/rootfs/usr/local/sbin/nova-update" --validate-keys
 overlay_copy
-# sudo rejects included policy files unless both the directory and files are
-# root-owned. Explicitly set this security boundary even though overlay_copy
-# also prevents checkout UID metadata from entering the image.
+# Preserve the only live-image privilege: launching the disk installer.
+# sudo rejects included policy files unless the directory/rules are root-owned.
 chown root:root "${ROOTFS}/etc/sudoers.d"
 chmod 0755 "${ROOTFS}/etc/sudoers.d"
-for rule in nova-install nova-update nova-system; do
-	test -f "${ROOTFS}/etc/sudoers.d/${rule}"
-	chown root:root "${ROOTFS}/etc/sudoers.d/${rule}"
-	chmod 0440 "${ROOTFS}/etc/sudoers.d/${rule}"
-done
-chmod 755 "${ROOTFS}/etc/xdg/openbox/autostart"
+test -f "${ROOTFS}/etc/sudoers.d/nova-install"
+chown root:root "${ROOTFS}/etc/sudoers.d/nova-install"
+chmod 0440 "${ROOTFS}/etc/sudoers.d/nova-install"
+chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
-
-# Bake the version marker the OS updater reads. Tagged builds describe exactly
-# (nova-os-vX.Y.Z); CI checks out the tag so git describe is accurate. Tarball
-# builds without git metadata fall back to 'unknown'. Automatic interface
-# updates refuse non-release/unknown versions rather than guessing precedence.
-NOVA_OS_VERSION="$(git -C "${REPO_ROOT}" describe --tags --exact-match 2>/dev/null \
-	|| git -C "${REPO_ROOT}" describe --tags --always --dirty 2>/dev/null \
-	|| echo unknown)"
-install -d -m 755 "${ROOTFS}/etc/nova"
-printf '%s\n' "${NOVA_OS_VERSION}" > "${ROOTFS}/etc/nova/interface-version"
-chmod 644 "${ROOTFS}/etc/nova/interface-version"
-ln -sfn /etc/nova/interface-version "${ROOTFS}/etc/nova-os-version"
-log "Version marker: ${NOVA_OS_VERSION}"
 
 cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-# DEBIAN_FRONTEND does not suppress dpkg conffile prompts: the openbox package
-# ships /etc/xdg/openbox/autostart as a conffile, so without these options dpkg
-# stops at an interactive prompt (stdin is not a TTY) and the whole install
-# aborts with exit 100. --force-confdef/--force-confold keep our overlay file.
+# DEBIAN_FRONTEND does not suppress dpkg conffile prompts. These options
+# keep package installation noninteractive in the image-building chroot.
 APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 cp -L /etc/resolv.conf /tmp/nova-build-resolv.conf
 apt-get $APT_OPTS update
-# Minimal kiosk appliance: kernel + live boot, systemd, X on tty1 (getty
-# autologin for the unprivileged `nova` user), Openbox, nginx on loopback,
-# Firefox as the fullscreen shell. No display manager, nothing to log into.
+# Full PC desktop: KDE Plasma, a normal display-manager login, Discover,
+# Dolphin, Konsole, Kate, office/PDF tools, and Ubuntu's maintained kernel.
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-generic linux-firmware live-boot live-config initramfs-tools \
-	systemd-sysv systemd-resolved apparmor dbus dbus-x11 \
-	nginx-light \
-	xserver-xorg-core xserver-xorg-input-all xserver-xorg-video-all xinit xauth \
-	openbox obconf flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk \
+	systemd-sysv systemd-resolved apparmor dbus dbus-x11 policykit-1 \
+	xserver-xorg sddm plasma-desktop plasma-workspace kwin-x11 \
+	plasma-nm plasma-pa plasma-discover plasma-discover-backend-packagekit \
+	packagekit packagekit-tools \
+	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
+	libreoffice-writer libreoffice-calc libreoffice-impress \
+	flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-kde \
 	fonts-dejavu-core fonts-liberation \
 	curl ca-certificates gnupg \
-	network-manager pipewire-audio wireplumber \
-	sudo xterm rsync parted dosfstools whiptail python3 python3-dbus policykit-1 openssl \
+	network-manager bluez pipewire-audio wireplumber \
+	sudo rsync parted dosfstools whiptail python3 openssl \
 	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.
@@ -199,92 +167,50 @@ apt-get $APT_OPTS install -y --no-install-recommends firefox
 # Ensure this is the native package, not Ubuntu's Snap transition package.
 dpkg-query -W -f='${Version}\n' firefox | grep -qv snap
 
-# Unprivileged kiosk user. No password, no sudo.
+# Live media uses an unprivileged temporary desktop account with SDDM
+# autologin. The installer sets its password and removes this live-only
+# autologin configuration from the installed system.
 if ! id nova >/dev/null 2>&1; then
 	useradd --create-home --shell /bin/bash nova
 fi
-passwd -l nova
-# Fixed personal roots for the scoped, Firefox-compatible file service.
+passwd -d nova
 install -d -m 700 -o nova -g nova /home/nova/{Documents,Downloads,Desktop,Pictures,Music,Videos}
-# video/input for X.Org device access, audio for the startup sound.
-usermod -aG video,audio,input nova || true
-# tty1 is statically enabled; the drop-in starts agetty with --autologin nova.
-# A locked password means the console cannot be used for anything else either.
-printf 'if [ "$(tty)" = "/dev/tty1" ]; then\n\txinit -- :0 vt1 >>/home/nova/xinit.log 2>&1 || sleep 2\nfi\n' > /home/nova/.profile
-printf 'export XDG_CURRENT_DESKTOP=Openbox\nexport XDG_SESSION_DESKTOP=openbox\nexec dbus-run-session -- openbox-session\n' > /home/nova/.xinitrc
-chown nova:nova /home/nova/.profile /home/nova/.xinitrc
-chmod 644 /home/nova/.profile /home/nova/.xinitrc
+usermod -aG audio,video,input nova || true
+install -d -m 755 /etc/sddm.conf.d
+cat > /etc/sddm.conf.d/10-nova-live-autologin.conf <<'SDDM'
+[Autologin]
+User=nova
+Session=plasma.desktop
+Relogin=false
+SDDM
 
-# Ship the NOVA production build at /opt/nova (read-only rootfs layer).
-mkdir -p /opt/nova
-chown -R root:root /opt/nova
-chmod -R a+rX /opt/nova
+systemctl set-default graphical.target
+systemctl enable sddm.service NetworkManager.service systemd-resolved.service
 
-# Serve NOVA with nginx on loopback.
-ln -sf /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
-rm -f /etc/nginx/sites-enabled/default
-systemctl set-default multi-user.target
-systemctl enable nginx.service
-# NetworkManager for wired/Wi-Fi (persistent installs), nova-agent for the
-# real-bash Terminal, and pinned getty@tty1 autologin.
-systemctl enable NetworkManager.service systemd-resolved.service apparmor.service
-systemctl enable nova-agent.service nova-files.service nova-update-recovery.service nova-update.service
-# getty@tty1 is statically enabled in a booted system, but be explicit: pin
-# the autologin drop-in to a known-good state inside the image too.
-systemctl enable getty@tty1.service
-
-# Build-time sanity checks: fail loudly instead of shipping an image that
-# cannot reach the desktop (the workflow posts the log on failure).
+# Fail the image build if a real Plasma desktop/login or its core PC apps are
+# missing. The browser is an ordinary application, never the desktop shell.
 id nova
-grep -q -- '--autologin nova' /etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf
-test -L /etc/systemd/system/getty.target.wants/getty@tty1.service
-test -x /usr/bin/xinit
-test -x /usr/bin/openbox-session
-test -x /usr/local/sbin/nova-files.py
-python3 -m py_compile /usr/local/sbin/nova-files.py
-test -x /usr/local/sbin/nova-agent.py
-test -x /usr/local/sbin/nova-desktop-controls.py
-python3 -m py_compile /usr/local/sbin/nova-desktop-controls.py
-test -x /usr/local/sbin/nova-native-apps.py
-python3 -m py_compile /usr/local/sbin/nova-native-apps.py
-python3 -m json.tool /usr/share/nova/native-apps.json >/dev/null
-test -x /usr/bin/flatpak
-test -x /usr/bin/dbus-run-session
+test -x /usr/bin/sddm
+test -x /usr/bin/startplasma-x11
+test -x /usr/bin/dolphin
+test -x /usr/bin/konsole
+test -x /usr/bin/kate
+test -x /usr/bin/firefox
+test -f /usr/share/xsessions/plasma.desktop
+test -f /etc/sddm.conf.d/10-nova-live-autologin.conf
+grep -q 'Session=plasma.desktop' /etc/sddm.conf.d/10-nova-live-autologin.conf
 test -x /usr/local/sbin/nova-install
+test -x /usr/local/sbin/nova-live-installer-launcher
 command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing (expected from grub2-common)' >&2; exit 1; }
 test -x /usr/local/sbin/nova-account-setup
 python3 -m py_compile /usr/local/sbin/nova-account-setup
-test -x /usr/local/sbin/nova-update
-test -x /usr/local/sbin/nova-update-service.py
-python3 -m py_compile /usr/local/sbin/nova-update-service.py
-test -x /usr/local/sbin/nova-power
-test -x /usr/local/sbin/nova-wifi
-python3 -m py_compile /usr/local/sbin/nova-agent.py
-python3 -m py_compile /usr/local/sbin/nova-update
-python3 -m py_compile /usr/local/sbin/nova-power
-python3 -m py_compile /usr/local/sbin/nova-wifi
-rm -rf /usr/local/sbin/__pycache__
-bash -n /usr/local/sbin/nova-install
-grep -q '/__agent/' /etc/nginx/sites-available/nova
-grep -q '"/stats"' /usr/local/sbin/nova-agent.py
-grep -q 'nova.install=1' /etc/xdg/openbox/autostart
-test -f /etc/sudoers.d/nova-install
-test -f /etc/sudoers.d/nova-update
-test -f /etc/sudoers.d/nova-system
-chmod 440 /etc/sudoers.d/nova-install
-chmod 440 /etc/sudoers.d/nova-update
-chmod 440 /etc/sudoers.d/nova-system
-test "$(stat -c '%U:%G:%a' /etc/sudoers.d)" = root:root:755
-for rule in nova-install nova-update nova-system; do
-	test "$(stat -c '%U:%G:%a' "/etc/sudoers.d/${rule}")" = root:root:440
-done
-test -s /etc/nova-os-version
-firefox --version
+bash -n /usr/local/sbin/nova-install /usr/local/sbin/nova-live-installer-launcher
+# Assert the Ubuntu generic kernel and native Firefox package are present.
 compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }
+firefox --version
 test -f /usr/lib/firefox/distribution/policies.json
-# Validate the installed package did not replace the managed kiosk policy.
-python3 -c 'import json; p=json.load(open("/usr/lib/firefox/distribution/policies.json"))["policies"]; assert p["SkipTermsOfUse"] is True and p["UserMessaging"]["SkipOnboarding"] is True'
-nginx -t
+python3 -c 'import json; p=json.load(open("/usr/lib/firefox/distribution/policies.json"))["policies"]; assert p["DisableTelemetry"] is True'
+rm -rf /usr/local/sbin/__pycache__
 visudo -cf /etc/sudoers
 
 # Live systems must not require fsck or passwords on first boot.
@@ -295,10 +221,6 @@ apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt
 CHROOT
 chmod 755 "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh"
-
-# Provide the NOVA dist to the chroot via a temporary copy.
-mkdir -p "${ROOTFS}/opt/nova"
-cp -a "${REPO_ROOT}/dist/." "${ROOTFS}/opt/nova/"
 
 echo "STAGE: chroot package install"
 chroot "${ROOTFS}" /usr/local/sbin/nova-chroot-setup.sh

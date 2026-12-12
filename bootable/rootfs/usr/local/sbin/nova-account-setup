@@ -66,8 +66,8 @@ def password_hash(prompt):
 def collect():
     if not sys.stdin.isatty():
         raise ValueError('Interactive terminal required for account setup.')
-    print('Installed NOVA needs a daily login and a separate administrator.\n'
-          'The daily username remains nova so its files/services keep working.\n'
+    print('Installed NOVA needs a daily desktop login and a separate administrator.\n'
+          'The daily account is nova; use the administrator account for system maintenance.\n'
           'There is no automatic login on the installed system.\n'
           'Passphrases are hidden. Ctrl-C cancels before disk erasure.', file=sys.stderr)
     while True:
@@ -114,18 +114,14 @@ def apply(target, config, run=subprocess.run):
              '--groups', 'sudo', config['admin']])
     command(['/usr/sbin/chpasswd', '-e'], input='nova:' + config['dailyHash'] + '\n' + config['admin'] + ':' + config['adminHash'] + '\n')
     command(['/usr/sbin/usermod', '--lock', 'root'])
-    # Restore the stock password-authenticated tty login only on this target.
-    dropin = target / 'etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf'
-    dropin.unlink(missing_ok=True)
+    # Live media autologin and the installer-only launcher must never survive
+    # onto the installed PC. SDDM will require the daily user's passphrase.
+    (target / 'etc/sddm.conf.d/10-nova-live-autologin.conf').unlink(missing_ok=True)
+    (target / 'etc/xdg/autostart/nova-live-installer.desktop').unlink(missing_ok=True)
+    # The installed system uses a normal Plasma login session and the stock
+    # user shell profile; there is no desktop startup hook to rewrite.
     # Remove the live installer privilege grant from the installed disk.
-    for name in ('nova-install',):
-        (target / 'etc/sudoers.d' / name).unlink(missing_ok=True)
-    # Do not clear a logged-in daily user's terminal credentials on X exit;
-    # instead replace the login shell with the graphical session.
-    profile = target / 'home/nova/.profile'
-    profile.write_text('if [ "$(tty)" = "/dev/tty1" ]; then\n'
-                       '  exec xinit -- :0 vt1 >>/home/nova/xinit.log 2>&1\nfi\n')
-    profile.chmod(0o644)
+    (target / 'etc/sudoers.d' / 'nova-install').unlink(missing_ok=True)
 
 
 def main():

@@ -53,10 +53,11 @@ class AccountSetupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
             for file in ['etc/shadow', 'etc/passwd', 'etc/sudoers.d/nova-install',
-                         'etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf', 'home/nova/.profile']:
+                         'etc/sddm.conf.d/10-nova-live-autologin.conf',
+                         'etc/xdg/autostart/nova-live-installer.desktop', 'home/nova/.profile']:
                 path = target / file
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('placeholder')
+                path.write_text('stock profile' if file.endswith('.profile') else 'placeholder')
             run = Mock(return_value=Mock(returncode=2))
             accounts.apply(target, CONFIG, run)
             calls = run.call_args_list
@@ -65,9 +66,10 @@ class AccountSetupTests(unittest.TestCase):
                 self.assertNotIn(HASH, ' '.join(call.args[0]))
             chpasswd = next(call for call in calls if '/usr/sbin/chpasswd' in call.args[0])
             self.assertEqual(chpasswd.kwargs['input'], f'nova:{HASH}\nmaintenance:{HASH}\n')
-            self.assertFalse((target / 'etc/systemd/system/getty@tty1.service.d/50-nova-autologin.conf').exists())
+            self.assertFalse((target / 'etc/sddm.conf.d/10-nova-live-autologin.conf').exists())
+            self.assertFalse((target / 'etc/xdg/autostart/nova-live-installer.desktop').exists())
             self.assertFalse((target / 'etc/sudoers.d/nova-install').exists())
-            self.assertIn('exec xinit', (target / 'home/nova/.profile').read_text())
+            self.assertNotIn('xinit', (target / 'home/nova/.profile').read_text())
 
     def test_existing_admin_is_not_silently_promoted_or_reset(self):
         with tempfile.TemporaryDirectory() as directory:
