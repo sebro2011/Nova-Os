@@ -210,6 +210,8 @@ umount -R "$TARGET"
 echo "installer: done"
 
 whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot. At the KDE Plasma login screen, sign in as nova with the daily passphrase you created. Use the separate administrator account when system administrator privileges are needed." 12 70 || true
+serial_note "installer completion dialog dismissed"
+serial_note "installer reboot prompt displayed"
 if whiptail --title "NOVA OS Installer" --yesno "Reboot now?" 8 40; then
 	reboot
 fi

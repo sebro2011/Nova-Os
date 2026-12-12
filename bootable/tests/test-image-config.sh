@@ -63,6 +63,8 @@ account_setup = (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').rea
 assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
 assert 'disk selected: ${DISK:-empty}' in install_script
 assert 'selected disk erase confirmed' in install_script and 'final erase confirmation accepted' in install_script
+assert 'serial_note "installer completion dialog dismissed"' in install_script
+assert 'serial_note "installer reboot prompt displayed"' in install_script
 assert 'nova-account-setup --collect' in install_script
 assert install_script.index('nova-account-setup --collect') < install_script.index('parted -s "$DISK" mklabel')
 assert 'nova-account-setup --apply "$TARGET"' in install_script

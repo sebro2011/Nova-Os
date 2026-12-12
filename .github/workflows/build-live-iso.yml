@@ -91,19 +91,46 @@ jobs:
           run-id: ${{ inputs.boot_diagnostics_run }}
           pattern: nova-boot-*
           path: evidence
+      - name: Install boot evidence inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil tesseract-ocr
       - name: Expose compact evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json
+          import json, re, subprocess
           from pathlib import Path
+          from PIL import Image
+          shades = '@%#*+=-:. '
           for result in sorted(Path('evidence').glob('*/result.json')):
-              frames = sorted(result.parent.glob('screen-*.txt'))
-              text = result.read_text()
-              for frame in frames[-2:]:
-                  text += '\n' + frame.name + '\n' + frame.read_text()[:6000]
-              # Workflow command escaping: artifact text cannot inject commands.
-              escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::notice title=' + result.parent.name + '::' + escaped)
+              folder = result.parent
+              report = result.read_text()
+              frames = sorted(folder.glob('screen-*.txt'))
+              for frame in frames[-4:]:
+                  report += '\n' + frame.name + '\n' + frame.read_text(errors='replace')[:4000]
+                  png = frame.with_suffix('.png')
+                  if png.is_file() and frame in frames[-2:]:
+                      for psm in ('6', '11', '12'):
+                          ocr = subprocess.run(['tesseract', str(png), 'stdout', '--psm', psm],
+                                               capture_output=True, text=True, timeout=20).stdout
+                          report += f'\n{frame.name} OCR psm={psm}:\n{ocr[:2000]}'
+              latest = frames[-1].with_suffix('.png') if frames else None
+              if latest and latest.is_file():
+                  with Image.open(latest) as image:
+                      image = image.convert('L').resize((72, 28))
+                      pixels = list(image.getdata())
+                      ascii_screen = '\n'.join(''.join(shades[p * (len(shades)-1) // 256]
+                                                        for p in pixels[y*72:(y+1)*72])
+                                                   for y in range(28))
+                  report += '\nLast screenshot grayscale map:\n' + ascii_screen
+              for name in ('qemu.log', 'serial.log'):
+                  path = folder / name
+                  if path.is_file():
+                      report += f'\n{name} tail:\n' + path.read_text(errors='replace')[-2500:]
+              report = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', ' ', report)
+              report = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', report)
+              escaped = report.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=' + folder.name + '::' + escaped)
           PY
 
   installer-diagnostics:
@@ -124,28 +151,42 @@ jobs:
           run-id: ${{ inputs.installer_diagnostics_run }}
           pattern: nova-install-*
           path: evidence
+      - name: Install installer evidence inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil tesseract-ocr
       - name: Expose installer result and OCR evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json
+          import json, re, subprocess
           from pathlib import Path
-          import re
           for result in sorted(Path('evidence').glob('**/result.json')):
+              folder = result.parent
               text = result.read_text()
-              ocr = result.parent / 'ocr.log'
+              files = sorted(path for path in folder.rglob('*') if path.is_file())
+              text += '\nEvidence files: ' + ', '.join(f'{p.relative_to(folder)} ({p.stat().st_size})' for p in files)
+              ocr = folder / 'ocr.log'
               if ocr.exists():
-                  text += '\nFinal OCR frames:\n' + ocr.read_text()[-2400:]
-              for frame in sorted(result.parent.glob('stage-*.txt'))[-1:]:
-                  text += '\n' + frame.name + '\n' + frame.read_text()[:800]
-              serial = result.parent / 'serial.log'
+                  text += '\nOCR log tail:\n' + ocr.read_text(errors='replace')[-5000:]
+              frames = sorted(folder.glob('stage-*.txt'))
+              for frame in frames[-4:]:
+                  text += '\n' + frame.name + '\n' + frame.read_text(errors='replace')[:2000]
+                  png = frame.with_suffix('.png')
+                  if png.is_file():
+                      for psm in ('6', '11', '12'):
+                          ocr_text = subprocess.run(['tesseract', str(png), 'stdout', '--psm', psm],
+                                                    capture_output=True, text=True, timeout=20).stdout
+                          text += f'\n{frame.name} OCR psm={psm}:\n{ocr_text[:1500]}'
+              serial = folder / 'serial.log'
               if serial.exists():
                   serial_text = serial.read_text(errors='replace')
                   serial_text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', ' ', serial_text)
                   serial_text = re.sub(r'\x1b\].*?(?:\x07|\x1b\\)', ' ', serial_text, flags=re.S)
                   serial_text = re.sub(r'[\x00-\x1f]+', ' ', serial_text)
                   text += '\nInstaller serial text:\n' + ' '.join(serial_text.split())[-3500:]
+              text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', text)
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
+              print('::notice title=' + folder.name + ' installer diagnostics::' + escaped)
           PY
 
   boot-test:
