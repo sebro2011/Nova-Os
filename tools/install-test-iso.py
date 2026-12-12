@@ -302,15 +302,23 @@ class InstallerRun:
 
 
 def installed_graphics_diagnostics(run, admin_password):
-    """Report the installed display-manager state without exposing credentials."""
+    """Report SDDM logs and capture its actual VT without exposing credentials."""
     run.switch_vt(4)
     run.login(TEST_ADMIN_NAME, admin_password, 90)
-    command = ('systemctl is-active sddm; systemctl get-default; '
-               'systemctl status sddm --no-pager; echo NOVADIAGDONE')
-    run.qmp.text(command)
-    run.wait_for('installed SDDM diagnostics complete',
+    run.qmp.text('sudo -v')
+    run.wait_for('administrator sudo diagnostic password prompt',
+                 lambda text: sudo_password_prompt(text, TEST_ADMIN_NAME), 30)
+    run.qmp.text(admin_password)
+    run.wait_for('administrator sudo diagnostic shell',
+                 lambda text: text.rstrip().endswith('$'), 30)
+    run.qmp.text('sudo journalctl -b -u sddm --no-pager -n 25; echo NOVADIAGDONE')
+    run.wait_for('installed SDDM journal diagnostics complete',
                  lambda text: 'novadiagdone' in text.lower(), 60)
-    return ' '.join(run.capture(keep=True).split())[:5000]
+    journal = ' '.join(run.capture(keep=True).split())[:4000]
+    run.switch_vt(2)
+    time.sleep(1)
+    screen = run.capture(keep=True)
+    return f'{journal}; graphical VT2 OCR: {" ".join(screen.split())[:1200]}'
 
 
 def wait_for_qmp(path, process, timeout=30):
