@@ -234,7 +234,7 @@ class InstallerRun:
 
     def ensure_plasma_desktop(self, password, timeout=360):
         """Return to KDE after authenticating a greeter or idle lock screen."""
-        self.switch_vt(7)
+        self.switch_vt(2)
         try:
             return self.wait_for('installed NOVA desktop', desktop_visible, 30)
         except RuntimeError:
@@ -433,14 +433,14 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 # Authenticate the installed daily account on a real getty as
                 # well as checking that the KDE graphical session is usable.
-                run.switch_vt(2)
+                run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
                 result['daily_login'] = True
                 run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 result['desktop_detected'] = True
 
-                # Create the marker as the unprivileged daily account on tty2.
-                run.switch_vt(2)
+                # Create the marker as the unprivileged daily account on tty3.
+                run.switch_vt(3)
                 time.sleep(1)
                 qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
                 run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
@@ -449,8 +449,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('file synchronized to disk', lambda text: 'filesynced' in text, 30)
 
                 # Use the separate installed administrator's password-authenticated sudo to reboot.
-                run.switch_vt(3)
-                run.wait_for('administrator tty3 login prompt', lambda text: 'login:' in text, 60)
+                run.switch_vt(4)
+                run.wait_for('administrator tty4 login prompt', lambda text: 'login:' in text, 60)
                 run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
                 qmp.text('sudo reboot')
                 run.wait_for('administrator sudo password prompt',
@@ -460,10 +460,10 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
 
-                run.switch_vt(2)
+                run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
                 run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
-                run.switch_vt(2)
+                run.switch_vt(3)
                 time.sleep(1)
                 qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
                 run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
