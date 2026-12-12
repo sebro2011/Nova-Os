@@ -306,7 +306,7 @@ def installed_graphics_diagnostics(run, admin_password):
     run.switch_vt(4)
     run.login(TEST_ADMIN_NAME, admin_password, 90)
     command = ('systemctl is-active sddm; systemctl get-default; '
-               'ls -l /etc/systemd/system/display-manager.service; echo NOVADIAGDONE')
+               'systemctl status sddm --no-pager; echo NOVADIAGDONE')
     run.qmp.text(command)
     run.wait_for('installed SDDM diagnostics complete',
                  lambda text: 'novadiagdone' in text.lower(), 60)
