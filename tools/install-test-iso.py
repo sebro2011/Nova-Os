@@ -232,6 +232,30 @@ class InstallerRun:
     def switch_vt(self, number):
         self.qmp.key('ctrl', 'alt', f'f{number}')
 
+    def ensure_plasma_desktop(self, password, timeout=360):
+        """Return to KDE after authenticating a greeter or idle lock screen."""
+        self.switch_vt(7)
+        try:
+            return self.wait_for('installed NOVA desktop', desktop_visible, 30)
+        except RuntimeError:
+            # A lock screen or SDDM greeter may hide its small input controls
+            # until activated. Try the selected nova account's password first.
+            self.qmp.key('ret')
+            self.qmp.type_text(password)
+            self.qmp.key('ret')
+        try:
+            return self.wait_for('installed NOVA desktop after password unlock',
+                                 desktop_visible, 45)
+        except RuntimeError:
+            # Username-entry SDDM themes need an explicit account name.
+            self.qmp.key('ctrl', 'a')
+            self.qmp.type_text('nova')
+            self.qmp.key('tab')
+            self.qmp.type_text(password)
+            self.qmp.key('ret')
+            return self.wait_for('installed NOVA desktop after SDDM login',
+                                 desktop_visible, timeout)
+
 
 def wait_for_qmp(path, process, timeout=30):
     deadline = time.monotonic() + timeout
@@ -407,15 +431,17 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 reset_count = reset_event_count(qmp.events)
                 qmp.key('y'); qmp.key('ret')
                 run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
-                run.login('nova', TEST_NOVA_PASSWORD, 600)
-                run.wait_for('installed NOVA desktop', desktop_visible, 360)
+                # Authenticate the installed daily account on a real getty as
+                # well as checking that the KDE graphical session is usable.
+                run.switch_vt(2)
+                run.login('nova', TEST_NOVA_PASSWORD, 180)
                 result['daily_login'] = True
+                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 result['desktop_detected'] = True
 
                 # Create the marker as the unprivileged daily account on tty2.
                 run.switch_vt(2)
-                run.wait_for('daily-user tty2 login prompt', lambda text: 'login:' in text, 60)
-                run.login('nova', TEST_NOVA_PASSWORD, 90)
+                time.sleep(1)
                 qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
                 run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
                 result['file_created'] = True
@@ -434,11 +460,11 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
 
-                run.login('nova', TEST_NOVA_PASSWORD, 600)
-                run.wait_for('post-reboot NOVA desktop', desktop_visible, 360)
                 run.switch_vt(2)
-                run.wait_for('post-reboot file-check login prompt', lambda text: 'login:' in text, 60)
-                run.login('nova', TEST_NOVA_PASSWORD, 90)
+                run.login('nova', TEST_NOVA_PASSWORD, 180)
+                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
+                run.switch_vt(2)
+                time.sleep(1)
                 qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
                 run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
                 final_text = run.capture(keep=True).lower()
