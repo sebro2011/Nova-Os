@@ -146,17 +146,24 @@ jobs:
                       second = int(frame.stem.split('-')[1].removesuffix('s'))
                   except (IndexError, ValueError):
                       continue
-                  if second in (0, 60, 120, 240, 540, 570):
+                  if second == 60:
                       image_path = frame.with_suffix('.png')
                       if image_path.is_file():
                           with Image.open(image_path) as image:
-                              preview = image.convert('RGB').resize((240, 135))
+                              preview = image.convert('RGB').resize((360, 270))
                               buffer = io.BytesIO()
-                              preview.save(buffer, format='JPEG', quality=25)
+                              preview.save(buffer, format='JPEG', quality=35)
                           payload = base64.b64encode(buffer.getvalue()).decode('ascii')
-                          for index in range(0, len(payload), 1800):
-                              part = payload[index:index+1800]
-                              print(f'::notice title={folder.name} {frame.name} image {index//1800+1}::' + part)
+                          for index in range(0, len(payload), 1600):
+                              part = payload[index:index+1600]
+                              print(f'::notice title={folder.name} {frame.name} image {index//1600+1}::' + part)
+                          variants = []
+                          for psm in ('6', '11', '12'):
+                              output = subprocess.run(['tesseract', str(image_path), 'stdout', '--psm', psm],
+                                                      capture_output=True, text=True, timeout=20).stdout
+                              variants.append(f'psm={psm}: {output[:1000]}')
+                          variant_text = '\n'.join(variants).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                          print(f'::notice title={folder.name} {frame.name} OCR variants::' + variant_text)
           PY
 
   installer-diagnostics:
