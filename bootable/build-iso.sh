@@ -130,7 +130,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-generic linux-firmware live-boot live-config initramfs-tools \
 	systemd-sysv systemd-resolved apparmor dbus dbus-x11 policykit-1 \
 	xserver-xorg sddm plasma-desktop plasma-workspace kwin-x11 \
-	plasma-nm plasma-pa plasma-discover plasma-discover-backend-packagekit \
+	plasma-nm plasma-pa plasma-discover \
 	packagekit packagekit-tools \
 	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
 	libreoffice-writer libreoffice-calc libreoffice-impress \
