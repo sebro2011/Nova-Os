@@ -193,26 +193,40 @@ class InstallerRun:
         raise RuntimeError(f'Timed out waiting for serial event {description}; tail: {tail}')
 
     def login(self, username, password, timeout=240):
+        # The installed greeter and gettys may occupy different VTs depending
+        # on BIOS/UEFI boot. Probe the requested tty first, then the other
+        # standard VTs; never type credentials until OCR sees a real prompt.
+        preferred = getattr(self, 'current_vt', 3)
+        candidates = [preferred] + [vt for vt in (2, 3, 4, 5, 6, 7, 1) if vt != preferred]
         deadline = time.monotonic() + timeout
-        activated = False
         screen = ''
-        while time.monotonic() < deadline:
-            screen = self.capture()
-            if login_screen_visible(screen, username):
-                self.capture(keep=True)
-                print(f'PASS: saw {username} console or SDDM login screen', flush=True)
-                break
-            # SDDM themes and KDE's lock screen can initially show only the
-            # wallpaper/clock. Wake the visible password controls once, then
-            # keep waiting for an actual login/password prompt before typing.
-            if not activated and time.monotonic() >= deadline - timeout + 10:
-                self.qmp.key('ret')
-                activated = True
-            time.sleep(2)
-        else:
+        selected_vt = None
+        while time.monotonic() < deadline and selected_vt is None:
+            for vt in candidates:
+                self.switch_vt(vt)
+                time.sleep(1)
+                screen = self.capture()
+                if login_screen_visible(screen, username):
+                    selected_vt = vt
+                    break
+                # Graphical greeters/lock screens can initially show only a
+                # wallpaper and clock. Wake them, then require an actual prompt.
+                if vt in (1, 7):
+                    self.qmp.key('ret')
+                    time.sleep(2)
+                    screen = self.capture()
+                    if login_screen_visible(screen, username):
+                        selected_vt = vt
+                        break
+            if selected_vt is None:
+                time.sleep(2)
+        if selected_vt is None:
             last_text = self.capture(keep=True)
             excerpt = ' '.join(last_text.split())[:1800]
-            raise RuntimeError(f'Timed out waiting for {username} login controls; last screen OCR: {excerpt}')
+            raise RuntimeError(f'Timed out waiting for {username} login controls across VTs {candidates}; last screen OCR: {excerpt}')
+        self.current_vt = selected_vt
+        self.capture(keep=True)
+        print(f'PASS: saw {username} console or SDDM login screen on VT{selected_vt}', flush=True)
 
         normalized = screen.lower()
         if 'login:' in normalized:
@@ -231,10 +245,11 @@ class InstallerRun:
 
     def switch_vt(self, number):
         self.qmp.key('ctrl', 'alt', f'f{number}')
+        self.current_vt = number
 
     def ensure_plasma_desktop(self, password, timeout=360):
         """Return to KDE after authenticating a greeter or idle lock screen."""
-        self.switch_vt(2)
+        self.switch_vt(7)
         try:
             return self.wait_for('installed NOVA desktop', desktop_visible, 30)
         except RuntimeError:
@@ -436,11 +451,12 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
                 result['daily_login'] = True
+                nova_tty = run.current_vt
                 run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 result['desktop_detected'] = True
 
-                # Create the marker as the unprivileged daily account on tty3.
-                run.switch_vt(3)
+                # Create the marker as the unprivileged daily account on its authenticated getty.
+                run.switch_vt(nova_tty)
                 time.sleep(1)
                 qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
                 run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
@@ -450,7 +466,6 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
 
                 # Use the separate installed administrator's password-authenticated sudo to reboot.
                 run.switch_vt(4)
-                run.wait_for('administrator tty4 login prompt', lambda text: 'login:' in text, 60)
                 run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
                 qmp.text('sudo reboot')
                 run.wait_for('administrator sudo password prompt',
@@ -462,8 +477,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
 
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
+                nova_tty = run.current_vt
                 run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
-                run.switch_vt(3)
+                run.switch_vt(nova_tty)
                 time.sleep(1)
                 qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
                 run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
