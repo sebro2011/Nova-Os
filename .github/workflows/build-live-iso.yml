@@ -202,8 +202,9 @@ jobs:
       - name: Expose installer result and OCR evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json, re, subprocess
+          import base64, io, json, re, subprocess
           from pathlib import Path
+          from PIL import Image
           for result in sorted(Path('evidence').glob('**/result.json')):
               folder = result.parent
               text = result.read_text()
@@ -231,6 +232,17 @@ jobs:
               text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', text)
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + folder.name + ' installer diagnostics::' + escaped)
+              screenshots = sorted(folder.glob('stage-*.png'))
+              if screenshots:
+                  with Image.open(screenshots[-1]) as image:
+                      preview = image.convert('RGB')
+                      preview.thumbnail((480, 360))
+                      buffer = io.BytesIO()
+                      preview.save(buffer, format='JPEG', quality=40)
+                  payload = base64.b64encode(buffer.getvalue()).decode('ascii')
+                  for index in range(0, len(payload), 1600):
+                      part = payload[index:index+1600]
+                      print(f'::notice title={folder.name} latest installer screenshot {index//1600+1}::' + part)
           PY
 
   boot-test:
