@@ -175,6 +175,14 @@ if ! id nova >/dev/null 2>&1; then
 fi
 passwd -d nova
 install -d -m 700 -o nova -g nova /home/nova/{Documents,Downloads,Desktop,Pictures,Music,Videos}
+install -d -m 700 -o nova -g nova /home/nova/.config
+cat > /home/nova/.config/kscreenlockerrc <<'LOCK'
+[Daemon]
+Autolock=false
+LockOnResume=false
+Timeout=0
+LOCK
+chown nova:nova /home/nova/.config/kscreenlockerrc
 usermod -aG audio,video,input nova || true
 install -d -m 755 /etc/sddm.conf.d
 cat > /etc/sddm.conf.d/10-nova-live-autologin.conf <<'SDDM'

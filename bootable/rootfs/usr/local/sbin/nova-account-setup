@@ -118,6 +118,7 @@ def apply(target, config, run=subprocess.run):
     # onto the installed PC. SDDM will require the daily user's passphrase.
     (target / 'etc/sddm.conf.d/10-nova-live-autologin.conf').unlink(missing_ok=True)
     (target / 'etc/xdg/autostart/nova-live-installer.desktop').unlink(missing_ok=True)
+    (target / 'home/nova/.config/kscreenlockerrc').unlink(missing_ok=True)
     # The installed system uses a normal Plasma login session and the stock
     # user shell profile; there is no desktop startup hook to rewrite.
     # Remove the live installer privilege grant from the installed disk.

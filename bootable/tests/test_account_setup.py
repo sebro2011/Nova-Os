@@ -54,7 +54,8 @@ class AccountSetupTests(unittest.TestCase):
             target = Path(directory)
             for file in ['etc/shadow', 'etc/passwd', 'etc/sudoers.d/nova-install',
                          'etc/sddm.conf.d/10-nova-live-autologin.conf',
-                         'etc/xdg/autostart/nova-live-installer.desktop', 'home/nova/.profile']:
+                         'etc/xdg/autostart/nova-live-installer.desktop',
+                         'home/nova/.config/kscreenlockerrc', 'home/nova/.profile']:
                 path = target / file
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('stock profile' if file.endswith('.profile') else 'placeholder')
@@ -68,6 +69,7 @@ class AccountSetupTests(unittest.TestCase):
             self.assertEqual(chpasswd.kwargs['input'], f'nova:{HASH}\nmaintenance:{HASH}\n')
             self.assertFalse((target / 'etc/sddm.conf.d/10-nova-live-autologin.conf').exists())
             self.assertFalse((target / 'etc/xdg/autostart/nova-live-installer.desktop').exists())
+            self.assertFalse((target / 'home/nova/.config/kscreenlockerrc').exists())
             self.assertFalse((target / 'etc/sudoers.d/nova-install').exists())
             self.assertNotIn('xinit', (target / 'home/nova/.profile').read_text())
 

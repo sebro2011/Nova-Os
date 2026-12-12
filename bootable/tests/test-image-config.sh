@@ -47,7 +47,9 @@ launcher = (root / 'bootable/rootfs/usr/local/sbin/nova-live-installer-launcher'
 assert 'konsole --separate --fullscreen -e sudo /usr/local/sbin/nova-install' in launcher
 assert 'xdotool search --onlyvisible --class konsole' in launcher
 assert 'xdotool windowactivate --sync' in launcher
-assert 'xdotool' in (root / 'bootable/build-iso.sh').read_text()
+builder = (root / 'bootable/build-iso.sh').read_text()
+assert 'xdotool' in builder
+assert '[Daemon]\nAutolock=false\nLockOnResume=false\nTimeout=0' in builder
 assert 'set timeout=0' in builder and 'set default=0' in builder
 assert 'nova.install.test=1' in builder
 assert 'tar --no-same-owner -xf -' in builder
@@ -60,6 +62,7 @@ assert 'nova.install.test=1' in (root / 'bootable/rootfs/usr/local/sbin/nova-ins
 assert 'rm -f "$TARGET/etc/sudoers.d/nova-install"' in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert "10-nova-live-autologin.conf').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert "nova-live-installer.desktop').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
+assert "kscreenlockerrc').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert 'xinit' not in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert 'nova-install' in (root / 'bootable/rootfs/etc/sudoers.d/nova-install').read_text()
 install_script = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
