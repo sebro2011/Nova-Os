@@ -100,7 +100,7 @@ jobs:
           python3 - <<'PY'
           import base64, io, json, re, subprocess
           from pathlib import Path
-          from PIL import Image
+          from PIL import Image, ImageEnhance, ImageOps
           shades = '@%#*+=-:. '
           for result in sorted(Path('evidence').glob('*/result.json')):
               folder = result.parent
@@ -162,6 +162,17 @@ jobs:
                               output = subprocess.run(['tesseract', str(image_path), 'stdout', '--psm', psm],
                                                       capture_output=True, text=True, timeout=20).stdout
                               variants.append(f'psm={psm}: {output[:1000]}')
+                          with Image.open(image_path) as source:
+                              width, height = source.size
+                              crop = source.convert('L').crop((width//5, height//5, 4*width//5, 4*height//5))
+                              crop = ImageOps.autocontrast(crop).resize((1200, 900))
+                              crop = ImageEnhance.Contrast(crop).enhance(2.0)
+                              enhanced = Path('/tmp/nova-boot-dialog-enhanced.png')
+                              crop.save(enhanced)
+                          for psm in ('6', '11'):
+                              output = subprocess.run(['tesseract', str(enhanced), 'stdout', '--psm', psm],
+                                                      capture_output=True, text=True, timeout=20).stdout
+                              variants.append(f'enhanced psm={psm}: {output[:1500]}')
                           variant_text = '\n'.join(variants).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
                           print(f'::notice title={folder.name} {frame.name} OCR variants::' + variant_text)
           PY
