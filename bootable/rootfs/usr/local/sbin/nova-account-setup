@@ -16,6 +16,17 @@ import sys
 import warnings
 
 
+def test_serial_note(message):
+    """Emit non-secret interaction milestones only for the disposable VM test."""
+    try:
+        if 'nova.install.test=1' not in Path('/proc/cmdline').read_text().split():
+            return
+        with Path('/dev/ttyS0').open('w', encoding='utf-8') as serial:
+            serial.write(f'[nova-account-test] {message}\n')
+    except OSError:
+        pass
+
+
 def username_ok(name):
     if (not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,30}', name)
             or name in ('root', 'nova', 'nobody')):
@@ -27,13 +38,16 @@ def password_hash(prompt):
     # Refuse getpass fallback: credentials must never be echoed into the log.
     tty = os.open('/dev/tty', os.O_RDWR | os.O_NOCTTY)
     os.close(tty)
+    label = 'daily' if prompt.startswith('Daily') else 'administrator'
     while True:
+        test_serial_note(f'{label} password prompt')
         with warnings.catch_warnings():
             warnings.simplefilter('error', getpass.GetPassWarning)
             first = getpass.getpass(prompt)
         if len(first) < 12 or len(first.encode('utf-8')) > 256 or any(ord(c) < 32 or ord(c) == 127 for c in first):
             print('Use a passphrase of 12+ characters (at most 256 UTF-8 bytes), without control characters.', file=sys.stderr)
             continue
+        test_serial_note(f'{label} repeat passphrase prompt')
         with warnings.catch_warnings():
             warnings.simplefilter('error', getpass.GetPassWarning)
             second = getpass.getpass('Repeat passphrase: ')
@@ -45,6 +59,7 @@ def password_hash(prompt):
         result = subprocess.run(['/usr/bin/openssl', 'passwd', '-6', '-stdin'],
                                 input=first + '\n', text=True, capture_output=True, check=True)
         first = second = ''
+        test_serial_note(f'{label} passphrase accepted')
         return result.stdout.strip()
 
 
@@ -56,6 +71,7 @@ def collect():
           'There is no automatic login on the installed system.\n'
           'Passphrases are hidden. Ctrl-C cancels before disk erasure.', file=sys.stderr)
     while True:
+        test_serial_note('administrator username prompt')
         print('Administrator username: ', end='', file=sys.stderr, flush=True)
         name = input().strip()
         try:

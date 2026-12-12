@@ -1,8 +1,29 @@
 # Daily-use readiness — engineering status, not a release certification
 
 This branch is a work in progress. Do not replace a primary operating system
-based only on automated source tests. ISO build, VM boots, and real hardware
-validation remain deferred. No Windows/macOS feature-parity claim is made.
+based only on automated source tests. An installer attempt was made against
+throwaway virtual disks on a GitHub runner, but it stopped on image defects before
+installation completed. Installed login, reboot, persistence, and real-hardware
+validation are still unverified. No Windows/macOS feature-parity claim is made.
+
+## Installer validation checkpoint — 2026-12-11
+
+The first automation attempt missed the GRUB installer menu entry and only
+reached the ordinary live desktop; that run is not installer evidence. A later
+attempt reached installer mode and exposed two image-build defects: the copied
+`/etc/sudoers.d` directory/rules were not guaranteed to be owned by root, so the
+live `sudo` grant was rejected, and the image lacked `grub-install` despite
+containing GRUB platform modules. The existing release image was not replaced.
+
+The builder now prevents source-checkout ownership from leaking into the rootfs,
+normalizes the sudoers directory/rules to root ownership and restrictive modes,
+installs `grub2-common`, and fails the image build if `grub-install` is absent.
+Offline image-config checks cover these safeguards. An opt-in workflow now
+builds an unpublished image and runs separate BIOS/UEFI installations against
+new temporary qcow2 disks, followed by daily-user login/desktop, file creation,
+password-authenticated administrator reboot, and file-persistence checks. That
+workflow still needs to run against the corrected image. No successful install,
+account login, reboot, or file-persistence result is claimed yet.
 
 ## Implemented in this working tree
 
@@ -101,8 +122,10 @@ all resource abuse. Non-PTY commands requiring passwords/stdin will not work.
 - Validate journalled directory/version recovery across real crashes and boot,
   filesystem/inode semantics and disk-full conditions. Current recovery is not
   a full A/B OS or an automatic browser-health rollback system.
-- Build and boot the image, verify installed login/PAM/admin sudo, fixed privilege
-  boundaries, and recovery. This requires revisiting the user's deferred test gate.
+- Rebuild the corrected image and complete a disposable-disk installer run;
+  verify installed login/PAM/admin sudo, fixed privilege boundaries, reboot,
+  persistent files, and recovery. The earlier installer attempt stopped before
+  installation completed; see the validation checkpoint above.
 - Real filesystem/native-app data backup and restore (not only browser JSON),
   with disk-full/interruption handling and a verified recovery copy.
 

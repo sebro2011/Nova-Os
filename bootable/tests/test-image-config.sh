@@ -43,6 +43,25 @@ assert 'signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg' in chroot
 assert 'Pin-Priority: 1000' in chroot
 assert 'systemd-resolved.service' in chroot
 assert 'flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-gtk' in chroot
+assert 'grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr' in chroot
+assert 'NOVA_INSTALLER_TEST_DEFAULT' in builder and 'set default=0' in builder
+assert 'nova.install.test=1' in builder
+install_script = (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
+assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
+assert 'serial_note "disk selected: ${DISK:-empty}"' in install_script
+assert 'selected disk erase confirmed' in install_script and 'final erase confirmation accepted' in install_script
+account_setup = (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
+assert 'def test_serial_note(' in account_setup and 'repeat passphrase prompt' in account_setup
+assert "set timeout=0" in builder and 'installer test GRUB must contain only the installer entry' in builder
+assert "grep -Fxq 'set default=0'" in builder
+assert "grep -Fxq 'set timeout=0'" in builder
+assert 'set default=0' in builder and 'set default=nova-live' in builder
+assert "command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing" in chroot
+assert 'tar --no-same-owner -xf -' in builder
+assert 'chown root:root "${ROOTFS}/etc/sudoers.d"' in builder
+assert 'chmod 0440 "${ROOTFS}/etc/sudoers.d/${rule}"' in builder
+assert "stat -c '%U:%G:%a' /etc/sudoers.d)\" = root:root:755" in chroot
+assert "stat -c '%U:%G:%a' \"/etc/sudoers.d/${rule}\")\" = root:root:440" in chroot
 assert 'exec dbus-run-session -- openbox-session' in chroot
 assert 'test -x /usr/local/sbin/nova-native-apps.py' in chroot
 # Disk installation needs a copy of /boot INSIDE the squashfs, not only on the ISO.
@@ -133,6 +152,13 @@ assert 'ln -sfn /etc/nova/interface-version' in builder
 assert '--validate-keys' in builder
 assert builder.index('--validate-keys') < builder.index('overlay_copy\n')
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
+assert 'NOVA_INSTALLER_TEST_DEFAULT: ${{ inputs.test_install_after_build' in workflow
+assert 'Verify installer-test GRUB entry was included in ISO' in workflow
+assert "grep -Fx 'set default=0' /tmp/nova-test-grub.cfg" in workflow
+assert "test \"$(grep -c '^menuentry ' /tmp/nova-test-grub.cfg)\" == 1" in workflow
+assert "grep -Fx 'set timeout=0' /tmp/nova-test-grub.cfg" in workflow
+assert "grep -F 'nova.install=1 nova.install.test=1' /tmp/nova-test-grub.cfg" in workflow
+assert "'installer_test_default'" in workflow and "--installer-default" in workflow
 assert 'secrets.NOVA_UPDATE_SIGNING_KEY' in workflow and 'tools/sign-nova-update.py' in workflow
 assert '.manifest.json.sig' in workflow
 assert "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')" in workflow
@@ -145,8 +171,34 @@ assert "release['isDraft'] is True" in workflow
 assert "release['targetCommitish'] == source['source_commit']" in workflow
 assert "digest == source['iso_sha256'] == os.environ['EXPECTED_DIGEST']" in workflow
 assert "source['run_id'] == os.environ['GITHUB_RUN_ID']" in workflow
-assert 'Test mode cannot publish a release' in workflow
+assert 'Test mode cannot upload a release' in workflow
+assert 'Installer test mode cannot publish a tested ISO' in workflow
 assert 'iso_sha256: ${{ needs.build.outputs.iso_sha256 }}' in workflow
+assert 'test_install_after_build' in workflow and 'install-built-iso:' in workflow
+assert 'installer_test_image_run' in workflow and 'Verify ISO artifact provenance and digest' in workflow
+assert 'firmware: [bios, uefi]' in workflow and 'timeout-minutes: 60' in workflow
+assert 'qemu-system-x86 qemu-utils ovmf' in workflow
+assert 'Prevent publishing in fresh test mode' in workflow
+assert 'installer-diagnostics:' in workflow and 'inputs.installer_diagnostics_run' in workflow
+assert "glob('**/result.json')" in workflow and 'Final OCR frames' in workflow
+assert "serial = result.parent / 'serial.log'" in workflow and 'Installer serial text' in workflow
+installer_test = (root / 'tools/install-test-iso.py').read_text()
+assert "TemporaryDirectory(prefix='nova-install-qemu-')" in installer_test
+assert "'-drive', f'file={disk},if=virtio,format=qcow2'" in installer_test
+assert "'-cdrom', str(iso), '-nic', 'none'" in installer_test
+assert "'-boot', 'once=d,order=c'" in installer_test
+assert 'single installer entry' in installer_test and 'if installer_default:' in installer_test
+assert 'def wait_for_serial(' in installer_test and "disk selected: /dev/vda" in installer_test
+assert 'def sudo_password_prompt(' in installer_test and 'sum(event.get(' not in installer_test
+assert 'Welcome to the NOVA OS installer.' in installer_test
+assert 'nova-account-test] administrator username prompt' in installer_test
+assert 'specific destructive confirmation dialog' in installer_test
+assert "qmp.key('home')" in installer_test and "range(3)" in installer_test
+assert 'login, reboot and file persistence' in workflow
+assert 'PERSISTENCE_FILE' in installer_test and "'test -f Documents/" in installer_test
+assert 'desktop_visible' in installer_test and "run.login('nova', TEST_NOVA_PASSWORD)" in installer_test
+assert "qmp.key('y')" in installer_test and 'Whiptail defaults to No' in installer_test
+assert "contains_phrases(text, 'welcome to the nova', 'installer')" in installer_test
 assert 'out/image-source.json' in workflow
 image_step = workflow.split('      - name: Build the live ISO\n', 1)[1].split('      - name:', 1)[0]
 assert image_step.index('mkdir -p out') < image_step.index('sudo UBUNTU_SUITE=')

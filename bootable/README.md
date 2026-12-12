@@ -5,10 +5,16 @@ with NOVA as its desktop shell. It is a real Linux userspace/kernel underneath a
 web-based desktop, not a new kernel or a reskinned Ubuntu GNOME session. The
 browser-only NOVA deployment continues to work independently.
 
-**Validation status:** the Ubuntu migration has offline configuration/syntax
-checks. A complete ISO build and BIOS/UEFI VM boots are still required before
-calling it release-ready. Existing GitHub releases may contain the older Debian
-image; do not assume they include these changes.
+**Validation status:** offline configuration/syntax checks are available. An
+installer attempt on disposable GitHub-runner virtual disks stopped before a
+successful installation: the test image exposed incorrect sudoers ownership and
+was missing `grub-install`. The builder now normalizes sudoers ownership/modes,
+installs `grub2-common`, and checks that `grub-install` exists. A fresh build and
+repeat install/login/reboot/persistence test are still required before making any
+success claim. The build workflow now offers an opt-in `test_install_after_build`
+mode: it builds an unpublished image and runs separate BIOS/UEFI QEMU installs,
+each against a newly created temporary qcow2 disk. Existing GitHub releases may
+contain older images; do not assume they include these fixes.
 
 ## Architecture
 
@@ -239,6 +245,18 @@ app updates/scheduling, portal dialogs, native window stacking, and persistence 
 Offline: `bash bootable/tests/test-image-config.sh` validates config rendering,
 unsupported inputs, shell/Python syntax, browser policies, and key boot/install
 invariants. It does not execute APT, build a kernel, or emulate firmware.
+
+For a fresh GitHub-runner install test, run **Actions → Build NOVA OS Live ISO**
+on the branch containing the fixes and set `test_install_after_build=true`.
+Leave `upload_release` empty: test mode refuses a release upload. BIOS and UEFI
+run independently, each with a new temporary 24 GiB qcow2 guest disk and no
+network adapter or host block-device passthrough. Each pass requires installer
+completion, daily `nova` login and desktop, creating a file as `nova`, rebooting
+with the separate admin's password-authenticated `sudo`, logging in again, and
+finding the file after reboot. Evidence artifacts are named
+`nova-install-bios-<run-id>` and `nova-install-uefi-<run-id>` and are retained
+for 14 days. A failed/green VM run does not establish real-hardware or Secure
+Boot compatibility.
 
 After a successful full build, test both legacy BIOS and UEFI (Secure Boot off)
 in VirtualBox/QEMU using a disposable disk. For VirtualBox choose **Ubuntu

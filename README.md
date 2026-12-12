@@ -37,7 +37,9 @@ has protocol-v2 request/session validation and bounded command execution.
 See the [readiness matrix, account flow, security contract and release blockers](docs/daily-use-readiness.md).
 Quick Settings power/Wi-Fi now uses a separate unprivileged local-session
 bridge instead of Terminal sudo; see [scope and limitations](docs/desktop-controls.md).
-Actual image boot/login/hardware validation remains deferred.
+A disposable-disk installer attempt reached the installer but stopped on image
+packaging defects before installation completed; installed login/reboot/persistence
+and hardware checks remain unverified. See the [current readiness status](docs/daily-use-readiness.md).
 
 ### Interface Update Manager (Ubuntu image only)
 

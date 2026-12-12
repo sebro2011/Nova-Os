@@ -1,0 +1,101 @@
+"""Pure logic checks for the disposable-QEMU installer test helper."""
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+path = Path(__file__).resolve().parents[2] / 'tools/install-test-iso.py'
+loader = importlib.machinery.SourceFileLoader('install_test_iso', str(path))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+installer_test = importlib.util.module_from_spec(spec)
+loader.exec_module(installer_test)
+
+
+class InstallerTestHelperTests(unittest.TestCase):
+    def test_only_expected_desktop_ocr_is_accepted(self):
+        self.assertTrue(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
+        self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
+        self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files'))
+
+    def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
+        text = 'Welcome to the NOVA 0! installer. Continue? <No>'
+        self.assertTrue(installer_test.contains_phrases(text, 'welcome to the nova', 'installer'))
+        self.assertFalse(installer_test.contains_phrases(text, 'welcome to the nova os installer'))
+
+    def test_keyboard_mapping_supports_installer_and_shell_input(self):
+        self.assertEqual(installer_test.qcode_for('a'), ['a'])
+        self.assertEqual(installer_test.qcode_for('A'), ['shift', 'a'])
+        self.assertEqual(installer_test.qcode_for('_'), ['shift', 'minus'])
+        self.assertEqual(installer_test.qcode_for('/'), ['slash'])
+        self.assertEqual(installer_test.qcode_for('&'), ['shift', '7'])
+        with self.assertRaises(ValueError):
+            installer_test.qcode_for('\n')
+
+    def test_sudo_password_prompt_tolerates_ocr_substitutions(self):
+        self.assertTrue(installer_test.sudo_password_prompt(
+            '[sudo] passuord for smokeadmin:', 'smokeadmin'))
+        self.assertTrue(installer_test.sudo_password_prompt(
+            '[sudo] password for smokeadmin:', 'smokeadmin'))
+        self.assertFalse(installer_test.sudo_password_prompt(
+            'smokeadmin@nova-os:~$ sudo reboot', 'smokeadmin'))
+
+    def test_reset_events_are_counted_as_qmp_event_names(self):
+        self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
+        self.assertEqual(installer_test.reset_event_count([]), 0)
+
+    def test_eject_targets_only_the_attached_installer_iso(self):
+        class FakeQMP:
+            def __init__(self):
+                self.commands = []
+
+            def execute(self, command, arguments=None):
+                self.commands.append((command, arguments))
+                if command == 'query-block':
+                    return [
+                        {'device': 'system-disk', 'removable': False,
+                         'inserted': {'file': '/tmp/disk.qcow2'}},
+                        {'device': 'installer-cd', 'removable': True,
+                         'inserted': {'file': '/tmp/installer.iso'}},
+                    ]
+
+        qmp = FakeQMP()
+        installer_test.eject_installer_iso(qmp, '/tmp/installer.iso')
+        self.assertEqual(qmp.commands, [
+            ('query-block', None),
+            ('eject', {'device': 'installer-cd', 'force': True}),
+        ])
+
+    def test_eject_refuses_to_guess_when_installer_iso_is_ambiguous(self):
+        class FakeQMP:
+            def execute(self, command, arguments=None):
+                return [
+                    {'device': 'cd0', 'removable': True,
+                     'inserted': {'file': '/tmp/other.iso'}},
+                ]
+
+        with self.assertRaisesRegex(RuntimeError, 'Could not uniquely identify'):
+            installer_test.eject_installer_iso(FakeQMP(), '/tmp/installer.iso')
+
+    def test_serial_event_wait_reads_test_only_installer_markers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = object.__new__(installer_test.InstallerRun)
+            run.evidence = Path(directory)
+            (run.evidence / 'serial.log').write_text(
+                '[nova-install-test] disk selected: /dev/vda')
+            result = run.wait_for_serial(
+                'disposable disk selection',
+                lambda text: '[nova-install-test] disk selected: /dev/vda' in text,
+                timeout=1)
+            self.assertIn('/dev/vda', result)
+
+    def test_test_credentials_are_only_synthetic_and_meet_installer_policy(self):
+        self.assertRegex(installer_test.TEST_ADMIN_NAME, r'^[a-z][a-z0-9_-]{0,30}$')
+        for password in (installer_test.TEST_NOVA_PASSWORD, installer_test.TEST_ADMIN_PASSWORD):
+            self.assertGreaterEqual(len(password), 12)
+            self.assertLessEqual(len(password.encode()), 256)
+            self.assertFalse(any(ord(character) < 32 or ord(character) == 127 for character in password))
+
+
+if __name__ == '__main__':
+    unittest.main()
