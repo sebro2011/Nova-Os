@@ -368,15 +368,15 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     # event rather than relying on OCR of tiny terminal text.
                     run.wait_for_serial('installer completion dialog displayed',
                                         lambda text: '[nova-install-test] installer completion dialog displayed' in text, 60)
-                    run.wait_for('visible installer completion message',
-                                 lambda text: 'remove the live usb' in text, 60)
+                    run.wait_for_serial('visible installer completion message',
+                                        lambda text: 'remove the live usb/iso if present' in text.lower(), 60)
                     qmp.key('ret')
                     run.wait_for_serial('completion message dismissed',
                                         lambda text: '[nova-install-test] installer completion dialog dismissed' in text, 60)
                     run.wait_for_serial('post-install reboot prompt',
                                         lambda text: '[nova-install-test] installer reboot prompt displayed' in text, 60)
-                    run.wait_for('visible post-install reboot prompt',
-                                 lambda text: 'reboot now?' in text, 60)
+                    run.wait_for_serial('visible post-install reboot prompt',
+                                        lambda text: 'reboot now?' in text.lower(), 60)
                 else:
                     run.wait_for('installer completion message',
                                  lambda text: 'remove the live usb' in text, 60)
