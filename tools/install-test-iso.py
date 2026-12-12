@@ -361,13 +361,23 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 else:
                     run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
                 result['installed'] = True
-                run.wait_for('installer completion message',
-                             lambda text: 'remove the live usb' in text, 60)
-                qmp.key('ret')
                 if installer_default:
+                    # Test serial output is mirrored for deterministic dialog
+                    # markers, while /dev/tty keeps whiptail visible in VGA.
+                    # Drive the displayed completion dialog by its explicit
+                    # event rather than relying on OCR of tiny terminal text.
+                    run.wait_for_serial('installer completion dialog displayed',
+                                        lambda text: '[nova-install-test] installer completion dialog displayed' in text, 60)
+                    qmp.key('ret')
                     run.wait_for_serial('completion message dismissed',
                                         lambda text: '[nova-install-test] installer completion dialog dismissed' in text, 60)
-                run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
+                    run.wait_for_serial('post-install reboot prompt',
+                                        lambda text: '[nova-install-test] installer reboot prompt displayed' in text, 60)
+                else:
+                    run.wait_for('installer completion message',
+                                 lambda text: 'remove the live usb' in text, 60)
+                    qmp.key('ret')
+                    run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
                 # OVMF can return to the optical ISO after the installer-triggered
                 # reboot despite the one-time boot order. Eject the exact source
                 # image so UEFI must continue from the newly installed disk.

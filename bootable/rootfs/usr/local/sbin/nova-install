@@ -27,8 +27,10 @@ serial_note() {
 	fi
 }
 if [[ $TEST_SERIAL -eq 1 ]]; then
-	# Keep test-only curses output in the runner evidence alongside breadcrumbs.
-	exec > >(tee "$LOG" /dev/ttyS0) 2>&1
+	# Preserve the interactive terminal while mirroring installer output to logs
+	# and the test serial port. Without /dev/tty, whiptail's UI is captured but
+	# never reaches the guest display.
+	exec > >(tee "$LOG" /dev/tty /dev/ttyS0) 2>&1
 else
 	exec > >(tee "$LOG") 2>&1
 fi
@@ -209,6 +211,7 @@ sync
 umount -R "$TARGET"
 echo "installer: done"
 
+serial_note "installer completion dialog displayed"
 whiptail --title "NOVA OS Installer" --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot. At the KDE Plasma login screen, sign in as nova with the daily passphrase you created. Use the separate administrator account when system administrator privileges are needed." 12 70 || true
 serial_note "installer completion dialog dismissed"
 serial_note "installer reboot prompt displayed"
