@@ -302,22 +302,14 @@ class InstallerRun:
 
 
 def installed_graphics_diagnostics(run, admin_password):
-    """Report why the installed graphical login did not start, without secrets."""
+    """Report the installed display-manager state without exposing credentials."""
     run.switch_vt(4)
     run.login(TEST_ADMIN_NAME, admin_password, 90)
-    run.qmp.text('sudo -v')
-    run.wait_for('administrator sudo diagnostic password prompt',
-                 lambda text: sudo_password_prompt(text, TEST_ADMIN_NAME), 30)
-    run.qmp.text(admin_password)
-    run.wait_for('administrator sudo diagnostics shell',
-                 lambda text: 'smokeadmin@nova-os' in text.lower() and '$' in text, 30)
-    command = ('sudo systemctl is-active sddm; sudo systemctl status sddm --no-pager; '
-               'sudo journalctl -b -u sddm --no-pager -n 20; systemctl get-default; '
-               'ls -l /etc/systemd/system/default.target /etc/systemd/system/display-manager.service; '
-               'echo NOVADIAGDONE')
+    command = ('systemctl is-active sddm; systemctl get-default; '
+               'ls -l /etc/systemd/system/display-manager.service; echo NOVADIAGDONE')
     run.qmp.text(command)
     run.wait_for('installed SDDM diagnostics complete',
-                 lambda text: 'novadiagdone' in text.lower(), 90)
+                 lambda text: 'novadiagdone' in text.lower(), 60)
     return ' '.join(run.capture(keep=True).split())[:5000]
 
 
