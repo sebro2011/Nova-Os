@@ -248,28 +248,57 @@ class InstallerRun:
         self.current_vt = number
 
     def ensure_plasma_desktop(self, password, timeout=360):
-        """Return to KDE after authenticating a greeter or idle lock screen."""
-        self.switch_vt(7)
-        try:
-            return self.wait_for('installed NOVA desktop', desktop_visible, 30)
-        except RuntimeError:
-            # A lock screen or SDDM greeter may hide its small input controls
-            # until activated. Try the selected nova account's password first.
-            self.qmp.key('ret')
-            self.qmp.type_text(password)
-            self.qmp.key('ret')
-        try:
-            return self.wait_for('installed NOVA desktop after password unlock',
-                                 desktop_visible, 45)
-        except RuntimeError:
-            # Username-entry SDDM themes need an explicit account name.
-            self.qmp.key('ctrl', 'a')
-            self.qmp.type_text('nova')
-            self.qmp.key('tab')
-            self.qmp.type_text(password)
-            self.qmp.key('ret')
-            return self.wait_for('installed NOVA desktop after SDDM login',
-                                 desktop_visible, timeout)
+        """Find the graphical session VT and authenticate only a visible greeter."""
+        candidates = (7, 1, 2, 3, 4, 5, 6)
+        deadline = time.monotonic() + timeout
+        activated = set()
+        submitted = set()
+        last_text = ''
+        while time.monotonic() < deadline:
+            for vt in candidates:
+                self.switch_vt(vt)
+                time.sleep(1)
+                screen = self.capture()
+                last_text = screen
+                if desktop_visible(screen):
+                    self.capture(keep=True)
+                    print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
+                    return screen
+
+                normalized = screen.lower()
+                # Some greeter/lock-screen themes reveal controls only after a
+                # keypress. Never send a password to an unrecognized screen or shell.
+                if vt not in activated and vt in (1, 2, 7):
+                    self.qmp.key('ret')
+                    time.sleep(2)
+                    screen = self.capture()
+                    last_text = screen
+                    normalized = screen.lower()
+                    activated.add(vt)
+                    if desktop_visible(screen):
+                        self.capture(keep=True)
+                        print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
+                        return screen
+
+                if vt in submitted or vt not in (1, 2, 7) or 'login:' in normalized:
+                    continue
+                words = set(re.findall(r'[a-z]+', normalized))
+                if 'password' in words:
+                    self.qmp.type_text(password)
+                    self.qmp.key('ret')
+                    submitted.add(vt)
+                elif 'nova' in words and bool(words & {'session', 'plasma', 'welcome', 'login'}):
+                    self.qmp.key('ctrl', 'a')
+                    self.qmp.type_text('nova')
+                    self.qmp.key('tab')
+                    self.qmp.type_text(password)
+                    self.qmp.key('ret')
+                    submitted.add(vt)
+            time.sleep(2)
+
+        self.capture(keep=True)
+        excerpt = ' '.join(last_text.split())[:1800]
+        raise RuntimeError(f'Could not find an authenticated NOVA desktop across VTs {candidates}; last screen OCR: {excerpt}')
 
 
 def wait_for_qmp(path, process, timeout=30):
