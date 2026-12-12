@@ -138,7 +138,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	fonts-dejavu-core fonts-liberation \
 	curl ca-certificates gnupg \
 	network-manager bluez pipewire-audio wireplumber \
-	sudo rsync parted dosfstools whiptail python3 openssl \
+	sudo rsync parted dosfstools whiptail xdotool python3 openssl \
 	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.

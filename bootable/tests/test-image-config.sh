@@ -43,7 +43,11 @@ assert 'systemctl enable sddm.service NetworkManager.service' in chroot
 assert 'Session=plasma.desktop' in chroot
 assert '/usr/share/xsessions/plasma.desktop' in chroot
 assert 'nova.install=1' in (root / 'bootable/rootfs/usr/local/sbin/nova-live-installer-launcher').read_text()
-assert 'konsole --fullscreen -e sudo /usr/local/sbin/nova-install' in (root / 'bootable/rootfs/usr/local/sbin/nova-live-installer-launcher').read_text()
+launcher = (root / 'bootable/rootfs/usr/local/sbin/nova-live-installer-launcher').read_text()
+assert 'konsole --separate --fullscreen -e sudo /usr/local/sbin/nova-install' in launcher
+assert 'xdotool search --onlyvisible --class konsole' in launcher
+assert 'xdotool windowactivate --sync' in launcher
+assert 'xdotool' in (root / 'bootable/build-iso.sh').read_text()
 assert 'set timeout=0' in builder and 'set default=0' in builder
 assert 'nova.install.test=1' in builder
 assert 'tar --no-same-owner -xf -' in builder
