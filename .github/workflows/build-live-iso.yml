@@ -98,7 +98,7 @@ jobs:
       - name: Expose compact evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json, re, subprocess
+          import base64, io, json, re, subprocess
           from pathlib import Path
           from PIL import Image
           shades = '@%#*+=-:. '
@@ -123,6 +123,11 @@ jobs:
                                                         for p in pixels[y*72:(y+1)*72])
                                                    for y in range(28))
                   report += '\nLast screenshot grayscale map:\n' + ascii_screen
+                  with Image.open(latest) as image:
+                      preview = image.convert('RGB').resize((480, 270))
+                      buffer = io.BytesIO()
+                      preview.save(buffer, format='JPEG', quality=45)
+                  report += '\nLast screenshot JPEG base64:\n' + base64.b64encode(buffer.getvalue()).decode('ascii')
               for name in ('qemu.log', 'serial.log'):
                   path = folder / name
                   if path.is_file():
