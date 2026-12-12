@@ -137,9 +137,26 @@ jobs:
               report = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', report)
               escaped = report.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + folder.name + '::' + escaped)
-              for index in range(0, len(preview_b64), 1800):
-                  part = preview_b64[index:index+1800]
-                  print(f'::notice title={folder.name} screenshot base64 {index//1800+1}::' + part)
+              timeline = '\n'.join(frame.name + ': ' + frame.read_text(errors='replace')[:500].replace('\n', ' / ')
+                                      for frame in frames)
+              timeline = timeline.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::notice title={folder.name} OCR timeline::' + timeline)
+              for frame in frames:
+                  try:
+                      second = int(frame.stem.split('-')[1].removesuffix('s'))
+                  except (IndexError, ValueError):
+                      continue
+                  if second in (0, 60, 120, 240, 540, 570):
+                      image_path = frame.with_suffix('.png')
+                      if image_path.is_file():
+                          with Image.open(image_path) as image:
+                              preview = image.convert('RGB').resize((240, 135))
+                              buffer = io.BytesIO()
+                              preview.save(buffer, format='JPEG', quality=25)
+                          payload = base64.b64encode(buffer.getvalue()).decode('ascii')
+                          for index in range(0, len(payload), 1800):
+                              part = payload[index:index+1800]
+                              print(f'::notice title={folder.name} {frame.name} image {index//1800+1}::' + part)
           PY
 
   installer-diagnostics:
