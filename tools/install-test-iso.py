@@ -311,7 +311,7 @@ def installed_graphics_diagnostics(run, admin_password):
     run.qmp.text(admin_password)
     run.wait_for('administrator sudo diagnostic shell',
                  lambda text: text.rstrip().endswith('$'), 30)
-    run.qmp.text('sudo SYSTEMD_PAGER=cat journalctl -b -u sddm --no-pager -o cat -n 8; echo NOVADIAGDONE')
+    run.qmp.text('sudo SYSTEMD_PAGER=cat journalctl -b -u sddm --no-pager -o cat -n 20 > /tmp/sddm.log; tail -n 10 /tmp/sddm.log; ps -eo pid,comm | grep -E "sddm|Xorg|plasma|kwin"; echo NOVADIAGDONE')
     try:
         run.wait_for('installed SDDM journal diagnostics complete',
                      lambda text: 'novadiagdone' in text.lower(), 30)
