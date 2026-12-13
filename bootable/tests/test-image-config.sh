@@ -61,6 +61,7 @@ assert 'final erase confirmation accepted' in (root / 'bootable/rootfs/usr/local
 assert 'nova.install.test=1' in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert 'rm -f "$TARGET/etc/sudoers.d/nova-install"' in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 assert "10-nova-live-autologin.conf').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
+assert "99-nova-installed-login.conf" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert "nova-live-installer.desktop').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert "kscreenlockerrc').unlink" in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()
 assert 'xinit' not in (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').read_text()

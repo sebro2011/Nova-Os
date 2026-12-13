@@ -68,6 +68,10 @@ class AccountSetupTests(unittest.TestCase):
             chpasswd = next(call for call in calls if '/usr/sbin/chpasswd' in call.args[0])
             self.assertEqual(chpasswd.kwargs['input'], f'nova:{HASH}\nmaintenance:{HASH}\n')
             self.assertFalse((target / 'etc/sddm.conf.d/10-nova-live-autologin.conf').exists())
+            installed_sddm = target / 'etc/sddm.conf.d/99-nova-installed-login.conf'
+            self.assertIn('User=\n', installed_sddm.read_text())
+            self.assertIn('Session=plasma.desktop', installed_sddm.read_text())
+            self.assertEqual(installed_sddm.stat().st_mode & 0o777, 0o644)
             self.assertFalse((target / 'etc/xdg/autostart/nova-live-installer.desktop').exists())
             self.assertFalse((target / 'home/nova/.config/kscreenlockerrc').exists())
             self.assertFalse((target / 'etc/sudoers.d/nova-install').exists())
