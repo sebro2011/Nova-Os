@@ -311,10 +311,14 @@ def installed_graphics_diagnostics(run, admin_password):
     run.qmp.text(admin_password)
     run.wait_for('administrator sudo diagnostic shell',
                  lambda text: text.rstrip().endswith('$'), 30)
-    run.qmp.text('sudo journalctl -b -u sddm --no-pager -n 25; echo NOVADIAGDONE')
-    run.wait_for('installed SDDM journal diagnostics complete',
-                 lambda text: 'novadiagdone' in text.lower(), 60)
-    journal = ' '.join(run.capture(keep=True).split())[:4000]
+    run.qmp.text('sudo SYSTEMD_PAGER=cat journalctl -b -u sddm --no-pager -o cat -n 8; echo NOVADIAGDONE')
+    try:
+        run.wait_for('installed SDDM journal diagnostics complete',
+                     lambda text: 'novadiagdone' in text.lower(), 30)
+        journal = ' '.join(run.capture(keep=True).split())[:3000]
+    except RuntimeError as error:
+        run.qmp.key('ctrl', 'c')
+        journal = f'{error}; screen: {" ".join(run.capture(keep=True).split())[:1800]}'
     run.switch_vt(2)
     time.sleep(1)
     screen = run.capture(keep=True)
