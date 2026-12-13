@@ -15,12 +15,12 @@ on:
         default: ''
         type: string
       test_after_build:
-        description: 'Optical-boot the fresh build in BIOS and UEFI (no publishing unless explicitly requested)'
+        description: 'Optical-boot a normal fresh ISO in BIOS and UEFI; do not combine with installer-test mode'
         required: false
         default: false
         type: boolean
       test_install_after_build:
-        description: 'Install into new disposable QEMU disks, then test login, reboot and file persistence (BIOS + UEFI)'
+        description: 'Build an installer-test-only ISO and test install/login/reboot/persistence (BIOS + UEFI); optical boot is a separate normal-ISO run'
         required: false
         default: false
         type: boolean
@@ -256,7 +256,11 @@ jobs:
 
   boot-built-iso:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && needs.build.result == 'success'
+    # Installer-test ISOs deliberately contain only the installer GRUB entry;
+    # never run the ordinary desktop-boot smoke test against that test-only image.
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.test_after_build &&
+      !inputs.test_install_after_build && needs.build.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/boot-test-iso.yml
@@ -363,7 +367,10 @@ jobs:
 
   publish-tested-iso:
     needs: [build, boot-built-iso]
-    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && inputs.publish_tested_release != ''
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.test_after_build &&
+      !inputs.test_install_after_build && inputs.publish_tested_release != '' &&
+      needs.build.result == 'success' && needs.boot-built-iso.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

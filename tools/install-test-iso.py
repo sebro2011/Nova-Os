@@ -50,13 +50,14 @@ def active_shell_prompt(text):
 
 
 def login_screen_visible(text, username):
-    """Match visible password controls, not old prompt text in console scrollback."""
-    del username  # account names can occur in shell history and are not login controls
+    """Match an active login prompt, not browser copy or console scrollback."""
     if active_console_login_prompt(text):
         return True
     if active_shell_prompt(text):
         return False
     words = set(re.findall(r'[a-z]+', text.lower()))
+    if words & {'firefox', 'mozilla', 'duckduckgo', 'browser'}:
+        return False
     return 'password' in words
 
 
@@ -257,12 +258,7 @@ class InstallerRun:
             self.qmp.key('ret')
             self.wait_for(f'graphical session for {username}', desktop_visible, 120)
         else:
-            self.qmp.key('ctrl', 'a')
-            self.qmp.type_text(username)
-            self.qmp.key('tab')
-            self.qmp.type_text(password)
-            self.qmp.key('ret')
-            self.wait_for(f'graphical session for {username}', desktop_visible, 120)
+            raise RuntimeError(f'Login prompt for {username} was not explicit; refusing to type into an unknown screen')
 
     def switch_vt(self, number):
         # Longer modifier dwell avoids losing Ctrl+Alt+Fn in graphics-heavy X11
@@ -292,35 +288,27 @@ class InstallerRun:
                     print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
                     return screen
 
-                normalized = screen.lower()
                 # Some greeter/lock-screen themes reveal controls only after a
-                # keypress. Never send a password to an unrecognized screen or shell.
+                # keypress. Reinspect the screen before considering credentials.
                 if vt not in activated and vt in (1, 2, 7):
                     self.qmp.key('ret')
                     time.sleep(2)
                     screen = self.capture()
                     last_text = screen
-                    normalized = screen.lower()
                     activated.add(vt)
                     if desktop_visible(screen):
                         self.capture(keep=True)
                         print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
                         return screen
 
-                if vt in submitted or vt not in (1, 2, 7) or active_console_login_prompt(screen) or active_shell_prompt(screen):
+                if (vt in submitted or vt not in (1, 2, 7)
+                        or active_console_login_prompt(screen)
+                        or active_shell_prompt(screen)
+                        or not login_screen_visible(screen, 'nova')):
                     continue
-                words = set(re.findall(r'[a-z]+', normalized))
-                if 'password' in words:
-                    self.qmp.type_text(password)
-                    self.qmp.key('ret')
-                    submitted.add(vt)
-                elif 'nova' in words and bool(words & {'session', 'plasma', 'welcome'}):
-                    self.qmp.key('ctrl', 'a')
-                    self.qmp.type_text('nova')
-                    self.qmp.key('tab')
-                    self.qmp.type_text(password)
-                    self.qmp.key('ret')
-                    submitted.add(vt)
+                self.qmp.type_text(password)
+                self.qmp.key('ret')
+                submitted.add(vt)
             time.sleep(2)
 
         self.capture(keep=True)

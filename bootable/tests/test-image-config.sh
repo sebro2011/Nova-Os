@@ -30,8 +30,11 @@ from pathlib import Path
 import json, subprocess, sys
 root = Path(sys.argv[1])
 builder = (root / 'bootable/build-iso.sh').read_text()
+workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
 chroot = builder.split("<<'CHROOT'\n", 1)[1].split('\nCHROOT', 1)[0]
 subprocess.run(['bash', '-n'], input=chroot, text=True, check=True)
+assert '!inputs.test_install_after_build' in workflow, 'installer-only test ISOs must skip desktop boot smoke tests'
+assert "needs.boot-built-iso.result == 'success'" in workflow, 'release upload requires a passing optical boot test'
 for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
                 'dolphin', 'konsole', 'kate', 'systemsettings', 'plasma-discover',
                 'libreoffice-writer', 'okular', 'firefox', 'network-manager'):

@@ -26,6 +26,8 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
         shell = 'nova-os tty3 login:\nWelcome to Ubuntu 24.04\nnova@nova-os:~$ nova-test-login-2026: command not found\nnova@nova-os:~$'
         self.assertFalse(installer_test.login_screen_visible(shell, 'nova'))
+        self.assertFalse(installer_test.login_screen_visible(
+            'Welcome to Firefox DuckDuckGo Password nova-test-login-2026', 'nova'))
         self.assertFalse(installer_test.active_console_login_prompt(shell))
         self.assertTrue(installer_test.active_shell_prompt(shell))
         self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
