@@ -34,16 +34,30 @@ def desktop_visible(text):
     return plasma_panel and desktop_surface
 
 
+def active_console_login_prompt(text):
+    """Match a getty prompt only when it is the current bottom-line input."""
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    return bool(lines and re.search(r'\blogin:\s*$', lines[-1]))
+
+
+def active_shell_prompt(text):
+    """Recognize an authenticated shell so stale prompts in scrollback are ignored."""
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return False
+    tail = ' '.join(lines[-2:])
+    return ('@nova-os' in tail and bool(re.search(r'[$#§>]\s*$', lines[-1])))
+
+
 def login_screen_visible(text, username):
-    """Match either a text-console prompt or the KDE SDDM greeter."""
-    normalized = text.lower()
-    if 'login:' in normalized:
+    """Match visible password controls, not old prompt text in console scrollback."""
+    del username  # account names can occur in shell history and are not login controls
+    if active_console_login_prompt(text):
         return True
-    words = set(re.findall(r'[a-z]+', normalized))
-    # Password-only prompts also cover KDE's greeter/lock screen when the
-    # selected account name is visually hidden until the prompt is activated.
-    return 'password' in words or (
-        username.lower() in words and bool(words & {'session', 'plasma', 'welcome'}))
+    if active_shell_prompt(text):
+        return False
+    words = set(re.findall(r'[a-z]+', text.lower()))
+    return 'password' in words
 
 
 def contains_phrases(text, *phrases):
@@ -207,7 +221,8 @@ class InstallerRun:
                 self.switch_vt(vt)
                 time.sleep(1)
                 screen = self.capture()
-                if login_screen_visible(screen, username):
+                if active_console_login_prompt(screen) or (
+                        vt in (1, 2, 7) and login_screen_visible(screen, username)):
                     selected_vt = vt
                     break
                 # Graphical greeters/lock screens can initially show only a
@@ -230,7 +245,7 @@ class InstallerRun:
         print(f'PASS: saw {username} console or SDDM login screen on VT{selected_vt}', flush=True)
 
         normalized = screen.lower()
-        if 'login:' in normalized:
+        if active_console_login_prompt(screen):
             self.qmp.text(username)
             self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
             self.qmp.text(password)
@@ -286,7 +301,7 @@ class InstallerRun:
                         print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
                         return screen
 
-                if vt in submitted or vt not in (1, 2, 7) or 'login:' in normalized:
+                if vt in submitted or vt not in (1, 2, 7) or active_console_login_prompt(screen) or active_shell_prompt(screen):
                     continue
                 words = set(re.findall(r'[a-z]+', normalized))
                 if 'password' in words:
