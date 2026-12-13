@@ -265,7 +265,13 @@ class InstallerRun:
             self.wait_for(f'graphical session for {username}', desktop_visible, 120)
 
     def switch_vt(self, number):
-        self.qmp.key('ctrl', 'alt', f'f{number}')
+        # Longer modifier dwell avoids losing Ctrl+Alt+Fn in graphics-heavy X11
+        # boots, especially when switching back into SDDM's active VT.
+        self.qmp.execute('send-key', {
+            'keys': [{'type': 'qcode', 'data': key} for key in ('ctrl', 'alt', f'f{number}')],
+            'hold-time': 500,
+        })
+        time.sleep(0.2)
         self.current_vt = number
 
     def ensure_plasma_desktop(self, password, timeout=90):
