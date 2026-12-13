@@ -43,7 +43,7 @@ def login_screen_visible(text, username):
     # Password-only prompts also cover KDE's greeter/lock screen when the
     # selected account name is visually hidden until the prompt is activated.
     return 'password' in words or (
-        username.lower() in words and bool(words & {'session', 'plasma', 'welcome', 'login'}))
+        username.lower() in words and bool(words & {'session', 'plasma', 'welcome'}))
 
 
 def contains_phrases(text, *phrases):
@@ -130,6 +130,7 @@ class QMP:
     def type_text(self, value):
         for character in value:
             self.key(*qcode_for(character))
+            time.sleep(0.03)
 
     def text(self, value):
         self.type_text(value)
@@ -233,15 +234,20 @@ class InstallerRun:
             self.qmp.text(username)
             self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
             self.qmp.text(password)
+            self.wait_for(f'authenticated shell for {username}',
+                          lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
+                          45)
         elif 'password' in normalized:
             self.qmp.type_text(password)
             self.qmp.key('ret')
+            self.wait_for(f'graphical session for {username}', desktop_visible, 120)
         else:
             self.qmp.key('ctrl', 'a')
             self.qmp.type_text(username)
             self.qmp.key('tab')
             self.qmp.type_text(password)
             self.qmp.key('ret')
+            self.wait_for(f'graphical session for {username}', desktop_visible, 120)
 
     def switch_vt(self, number):
         self.qmp.key('ctrl', 'alt', f'f{number}')
@@ -287,7 +293,7 @@ class InstallerRun:
                     self.qmp.type_text(password)
                     self.qmp.key('ret')
                     submitted.add(vt)
-                elif 'nova' in words and bool(words & {'session', 'plasma', 'welcome', 'login'}):
+                elif 'nova' in words and bool(words & {'session', 'plasma', 'welcome'}):
                     self.qmp.key('ctrl', 'a')
                     self.qmp.type_text('nova')
                     self.qmp.key('tab')

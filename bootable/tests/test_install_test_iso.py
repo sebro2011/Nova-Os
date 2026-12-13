@@ -24,6 +24,8 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('Password:', 'nova'))
         self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
+        self.assertFalse(installer_test.login_screen_visible(
+            'nova@nova-os:~$ nova-test-login-2026: command not found', 'nova'))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'
