@@ -35,7 +35,8 @@ chroot = builder.split("<<'CHROOT'\n", 1)[1].split('\nCHROOT', 1)[0]
 subprocess.run(['bash', '-n'], input=chroot, text=True, check=True)
 assert '!inputs.test_install_after_build' in workflow, 'installer-only test ISOs must skip desktop boot smoke tests'
 assert "needs.boot-built-iso.result == 'success'" in workflow, 'release upload requires a passing optical boot test'
-for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
+for package in ('linux-generic', 'xserver-xorg-input-all', 'xserver-xorg-video-all',
+                'plasma-desktop', 'plasma-workspace', 'sddm',
                 'dolphin', 'konsole', 'kate', 'systemsettings', 'plasma-discover',
                 'libreoffice-writer', 'okular', 'firefox', 'network-manager'):
     assert package in chroot, f'missing PC package: {package}'
@@ -43,6 +44,8 @@ for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova'
     assert legacy not in builder, f'legacy web-shell build reference remains: {legacy}'
 assert 'systemctl set-default graphical.target' in chroot
 assert 'systemctl enable sddm.service NetworkManager.service' in chroot
+assert 'systemctl get-default' in chroot and 'graphical.target' in chroot
+assert 'systemctl is-enabled sddm.service' in chroot
 assert 'Session=plasma.desktop' in chroot
 assert '/usr/share/xsessions/plasma.desktop' in chroot
 assert 'nova.install=1' in (root / 'bootable/rootfs/usr/local/sbin/nova-live-installer-launcher').read_text()
@@ -81,6 +84,9 @@ assert 'serial_note "installer reboot prompt displayed"' in install_script
 assert 'nova-account-setup --collect' in install_script
 assert install_script.index('nova-account-setup --collect') < install_script.index('parted -s "$DISK" mklabel')
 assert 'nova-account-setup --apply "$TARGET"' in install_script
+assert 'systemctl --root="$TARGET" set-default graphical.target' in install_script
+assert 'systemctl --root="$TARGET" enable sddm.service' in install_script
+assert 'systemctl --root="$TARGET" is-enabled sddm.service' in install_script
 assert 'rm -f "$TARGET/etc/sudoers.d/nova-install"' in install_script
 assert "10-nova-live-autologin.conf').unlink" in account_setup
 assert "nova-live-installer.desktop').unlink" in account_setup

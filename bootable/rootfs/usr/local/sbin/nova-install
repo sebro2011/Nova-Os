@@ -172,6 +172,14 @@ echo "installer: configuring daily login and separate administrator"
 /usr/local/sbin/nova-account-setup --apply "$TARGET" < "$ACCOUNT_CONFIG" || fatal "target account configuration failed; do not boot this incomplete installation"
 rm -f -- "$ACCOUNT_CONFIG"
 
+# The live rootfs is configured for graphical SDDM boot, but explicitly set
+# this on the copied target as well. This prevents a copied/default-target
+# mismatch from leaving an installed system at a text-only getty login.
+systemctl --root="$TARGET" set-default graphical.target || fatal "could not set the installed graphical boot target"
+systemctl --root="$TARGET" enable sddm.service || fatal "could not enable the installed SDDM display manager"
+[[ $(systemctl --root="$TARGET" is-enabled sddm.service 2>/dev/null) == enabled ]] || fatal "installed SDDM is not enabled"
+[[ -L "$TARGET/etc/systemd/system/default.target" ]] || fatal "installed default systemd target is missing"
+
 # -------------------------------------------------------------- bootloader
 KERNEL=$(basename "$(ls "$TARGET"/boot/vmlinuz-* | sort -V | tail -n 1)")
 INITRD=$(basename "$(ls "$TARGET"/boot/initrd.img-* | sort -V | tail -n 1)")

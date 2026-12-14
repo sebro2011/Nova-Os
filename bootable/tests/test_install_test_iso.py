@@ -21,16 +21,21 @@ class InstallerTestHelperTests(unittest.TestCase):
 
     def test_login_detection_accepts_sddm_and_console_prompts(self):
         self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
-        self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
-        self.assertTrue(installer_test.login_screen_visible('Password:', 'nova'))
+        self.assertFalse(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
         self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
+        self.assertFalse(installer_test.login_screen_visible('Password:', 'nova'))
+        self.assertFalse(installer_test.login_screen_visible(
+            'nova Password https://duckduckgo.com/?q=nova-test-login-2026', 'nova'))
         shell = 'nova-os tty3 login:\nWelcome to Ubuntu 24.04\nnova@nova-os:~$ nova-test-login-2026: command not found\nnova@nova-os:~$'
         self.assertFalse(installer_test.login_screen_visible(shell, 'nova'))
         self.assertFalse(installer_test.login_screen_visible(
             'Welcome to Firefox DuckDuckGo Password nova-test-login-2026', 'nova'))
         self.assertFalse(installer_test.active_console_login_prompt(shell))
         self.assertTrue(installer_test.active_shell_prompt(shell))
-        self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
+        prompt = 'NOVA OS (Ubuntu 24.04 LTS) nova-os tty3\nnova-os login:'
+        self.assertTrue(installer_test.active_console_login_prompt(prompt))
+        self.assertTrue(installer_test.active_console_login_prompt(prompt, expected_tty=3))
+        self.assertFalse(installer_test.active_console_login_prompt(prompt, expected_tty=4))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'

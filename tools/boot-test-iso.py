@@ -16,13 +16,38 @@ import tempfile
 import time
 
 
-def desktop_visible(text):
-    """Recognize KDE Plasma's live desktop from panel and desktop-folder labels."""
+def plasma_panel_pixels_visible(image_path):
+    """Detect the colored KDE panel when small on-screen labels defeat OCR."""
+    from PIL import Image
+
+    with Image.open(image_path) as source:
+        image = source.convert('RGB')
+        width, height = image.size
+        if width < 320 or height < 240:
+            return False
+        band = image.crop((0, int(height * 0.94), width, height))
+        pixels = list(band.getdata())
+    colorful = sum(1 for red, green, blue in pixels
+                   if max(red, green, blue) >= 60 and max(red, green, blue) - min(red, green, blue) >= 28)
+    return colorful >= max(24, int(len(pixels) * 0.003))
+
+
+def desktop_visible(text, image_path=None):
+    """Recognize KDE's desktop using OCR, with a bottom-panel visual fallback."""
     import re
-    words = set(re.findall(r'[a-z]+', text.lower()))
+    normalized = text.lower()
+    words = set(re.findall(r'[a-z]+', normalized))
     plasma_panel = bool(words & {'launcher', 'applications', 'plasma'})
     desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
-    return plasma_panel and desktop_surface
+    if plasma_panel and desktop_surface:
+        return True
+    month = r'(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)'
+    clock_and_date = (re.search(r'\b\d{1,2}:\d{2}\b', normalized)
+                      and re.search(rf'\b\d{{1,2}}\s+{month}\s+20\d{{2}}\b', normalized))
+    if (image_path is None or words & {'firefox', 'mozilla', 'duckduckgo', 'login', 'password'}
+            or not (plasma_panel or clock_and_date)):
+        return False
+    return plasma_panel_pixels_visible(image_path)
 
 
 class QMP:
@@ -110,7 +135,7 @@ def main():
                                               check=True, capture_output=True, text=True, timeout=30).stdout
                         png.with_suffix('.txt').write_text(text)
                         print(f'{args.firmware}: {elapsed}s: {text[:300]!r}', flush=True)
-                        consecutive = consecutive + 1 if desktop_visible(text) else 0
+                        consecutive = consecutive + 1 if desktop_visible(text, png) else 0
                         # Two separate captures avoid accepting a transient splash/partial frame.
                         if consecutive >= 2:
                             shutil.copyfile(png, out / 'desktop.png')

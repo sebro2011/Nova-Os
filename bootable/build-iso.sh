@@ -129,7 +129,8 @@ apt-get $APT_OPTS update
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-generic linux-firmware live-boot live-config initramfs-tools \
 	systemd-sysv systemd-resolved apparmor dbus dbus-x11 policykit-1 \
-	xserver-xorg sddm plasma-desktop plasma-workspace kwin-x11 \
+	xserver-xorg xserver-xorg-input-all xserver-xorg-video-all \
+	sddm plasma-desktop plasma-workspace kwin-x11 \
 	plasma-nm plasma-pa plasma-discover \
 	packagekit packagekit-tools \
 	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
@@ -194,6 +195,8 @@ SDDM
 
 systemctl set-default graphical.target
 systemctl enable sddm.service NetworkManager.service systemd-resolved.service
+test "$(systemctl get-default)" = graphical.target
+test "$(systemctl is-enabled sddm.service)" = enabled
 
 # Fail the image build if a real Plasma desktop/login or its core PC apps are
 # missing. The browser is an ordinary application, never the desktop shell.

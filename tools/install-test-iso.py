@@ -25,19 +25,49 @@ TEST_ADMIN_PASSWORD = 'nova-test-admin-2026'
 PERSISTENCE_FILE = 'installpersistcheck'
 
 
-def desktop_visible(text):
-    """Recognize a Plasma desktop from its panel/desktop labels, not a web UI."""
+def plasma_panel_pixels_visible(image_path):
+    """Detect the colored KDE panel when OCR cannot read its small labels."""
+    from PIL import Image
+
+    with Image.open(image_path) as source:
+        image = source.convert('RGB')
+        width, height = image.size
+        if width < 320 or height < 240:
+            return False
+        band = image.crop((0, int(height * 0.94), width, height))
+        pixels = list(band.getdata())
+    colorful = sum(1 for red, green, blue in pixels
+                   if max(red, green, blue) >= 60 and max(red, green, blue) - min(red, green, blue) >= 28)
+    return colorful >= max(24, int(len(pixels) * 0.003))
+
+
+def desktop_visible(text, image_path=None):
+    """Recognize the Plasma desktop, while rejecting browser/login screens."""
     normalized = text.lower()
     words = set(re.findall(r'[a-z]+', normalized))
-    plasma_panel = ('launcher' in words or 'applications' in words or 'plasma' in words)
+    plasma_panel = bool(words & {'launcher', 'applications', 'plasma'})
     desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
-    return plasma_panel and desktop_surface
+    if plasma_panel and desktop_surface:
+        return True
+    month = r'(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)'
+    clock_and_date = (re.search(r'\b\d{1,2}:\d{2}\b', normalized)
+                      and re.search(rf'\b\d{{1,2}}\s+{month}\s+20\d{{2}}\b', normalized))
+    if (image_path is None or words & {'firefox', 'mozilla', 'duckduckgo', 'login', 'password'}
+            or not (plasma_panel or clock_and_date)):
+        return False
+    return plasma_panel_pixels_visible(image_path)
 
 
-def active_console_login_prompt(text):
-    """Match a getty prompt only when it is the current bottom-line input."""
+def active_console_login_prompt(text, expected_tty=None):
+    """Match a getty prompt only when its VT matches the screen we selected."""
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
-    return bool(lines and re.search(r'\blogin:\s*$', lines[-1]))
+    if not lines or not re.search(r'\blogin:\s*$', lines[-1]):
+        return False
+    if expected_tty is not None:
+        header = ' '.join(lines[-3:])
+        if not re.search(rf'\btty{expected_tty}\b', header):
+            return False
+    return True
 
 
 def active_shell_prompt(text):
@@ -50,15 +80,18 @@ def active_shell_prompt(text):
 
 
 def login_screen_visible(text, username):
-    """Match an active login prompt, not browser copy or console scrollback."""
-    if active_console_login_prompt(text):
-        return True
-    if active_shell_prompt(text):
+    """Match a named graphical password prompt, never browser or TTY text."""
+    normalized = text.lower()
+    if active_shell_prompt(text) or re.search(r'\btty(?:[1-9]|s)\b', normalized):
         return False
-    words = set(re.findall(r'[a-z]+', text.lower()))
-    if words & {'firefox', 'mozilla', 'duckduckgo', 'browser'}:
+    words = set(re.findall(r'[a-z]+', normalized))
+    browser_or_web_words = {
+        'firefox', 'mozilla', 'duckduckgo', 'browser', 'http', 'https', 'www',
+        'search', 'offline', 'connection', 'website', 'address', 'url',
+    }
+    if words & browser_or_web_words:
         return False
-    return 'password' in words
+    return username.lower() in words and 'password' in words
 
 
 def contains_phrases(text, *phrases):
@@ -167,6 +200,7 @@ class InstallerRun:
     def capture(self, keep=False):
         ppm = self.work / 'screen.ppm'
         self.qmp.execute('screendump', {'filename': str(ppm)})
+        self.last_screenshot_path = ppm
         result = subprocess.run(['tesseract', str(ppm), 'stdout', '--psm', '11'],
                                 check=True, capture_output=True, text=True, timeout=30)
         text = result.stdout
@@ -222,7 +256,7 @@ class InstallerRun:
                 self.switch_vt(vt)
                 time.sleep(1)
                 screen = self.capture()
-                if active_console_login_prompt(screen) or (
+                if active_console_login_prompt(screen, expected_tty=vt) or (
                         vt in (1, 2, 7) and login_screen_visible(screen, username)):
                     selected_vt = vt
                     break
@@ -246,9 +280,17 @@ class InstallerRun:
         print(f'PASS: saw {username} console or SDDM login screen on VT{selected_vt}', flush=True)
 
         normalized = screen.lower()
-        if active_console_login_prompt(screen):
+        if active_console_login_prompt(screen, expected_tty=selected_vt):
             self.qmp.text(username)
-            self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
+            self.wait_for(
+                f'password prompt for {username} on tty{selected_vt}',
+                lambda text: (f'tty{selected_vt}' in text
+                              and re.search(r'password:\s*$', text.rstrip(), re.IGNORECASE)
+                              is not None
+                              and not set(re.findall(r'[a-z]+', text.lower()))
+                              & {'firefox', 'mozilla', 'duckduckgo', 'browser', 'http', 'https'}),
+                45,
+            )
             self.qmp.text(password)
             self.wait_for(f'authenticated shell for {username}',
                           lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
@@ -256,7 +298,8 @@ class InstallerRun:
         elif 'password' in normalized:
             self.qmp.type_text(password)
             self.qmp.key('ret')
-            self.wait_for(f'graphical session for {username}', desktop_visible, 120)
+            self.wait_for(f'graphical session for {username}',
+                          lambda text: desktop_visible(text, self.last_screenshot_path), 120)
         else:
             raise RuntimeError(f'Login prompt for {username} was not explicit; refusing to type into an unknown screen')
 
@@ -283,7 +326,7 @@ class InstallerRun:
                 time.sleep(1)
                 screen = self.capture()
                 last_text = screen
-                if desktop_visible(screen):
+                if desktop_visible(screen, self.last_screenshot_path):
                     self.capture(keep=True)
                     print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
                     return screen
@@ -296,7 +339,7 @@ class InstallerRun:
                     screen = self.capture()
                     last_text = screen
                     activated.add(vt)
-                    if desktop_visible(screen):
+                    if desktop_visible(screen, self.last_screenshot_path):
                         self.capture(keep=True)
                         print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
                         return screen
@@ -520,6 +563,12 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
                 result['daily_login'] = True
                 nova_tty = run.current_vt
+                # Record whether the installed target actually requested and
+                # started its display manager before probing graphical VTs.
+                qmp.text('echo NOVADMSTART; systemctl get-default; systemctl is-enabled sddm; systemctl is-active sddm; ps -C sddm -C Xorg -C kwin_x11 -C startplasma-x11 -o comm=; echo NOVADMDONE')
+                display_probe = run.wait_for('installed display-manager state probe',
+                                             lambda text: 'novadmdone' in text, 30)
+                result['display_manager_probe'] = ' '.join(display_probe.split())[:1500]
                 try:
                     run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 except RuntimeError as desktop_error:
