@@ -32,6 +32,11 @@ class InstallerTestHelperTests(unittest.TestCase):
             'Welcome to Firefox DuckDuckGo Password nova-test-login-2026', 'nova'))
         self.assertFalse(installer_test.active_console_login_prompt(shell))
         self.assertTrue(installer_test.active_shell_prompt(shell))
+        self.assertTrue(installer_test.authenticated_shell_prompt('nova@nova-os:~$', 'nova'))
+        self.assertTrue(installer_test.authenticated_shell_prompt('nova@nova-os:“\' ', 'nova'))
+        self.assertTrue(installer_test.authenticated_shell_prompt('smokeadmin@nova-os:~§ _', 'smokeadmin'))
+        self.assertFalse(installer_test.authenticated_shell_prompt('nova@nova-os:~$ echo hi', 'nova'))
+        self.assertFalse(installer_test.authenticated_shell_prompt('smokeadmin@nova-os:~$', 'nova'))
         prompt = 'NOVA OS (Ubuntu 24.04 LTS) nova-os tty3\nnova-os login:'
         self.assertTrue(installer_test.active_console_login_prompt(prompt))
         self.assertTrue(installer_test.active_console_login_prompt(prompt, expected_tty=3))

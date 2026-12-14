@@ -70,13 +70,24 @@ def active_console_login_prompt(text, expected_tty=None):
     return True
 
 
+def authenticated_shell_prompt(text, username):
+    """Recognize a user shell even when OCR confuses '$' with quote glyphs."""
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return False
+    marker = r'(?:[$#§>]|[“”‘’\'"`]{1,3})(?:\s*[_▁])?\s*$'
+    prompt = rf'^{re.escape(username.lower())}@nova-os\s*(?::.*)?{marker}'
+    return re.search(prompt, lines[-1]) is not None
+
+
 def active_shell_prompt(text):
     """Recognize an authenticated shell so stale prompts in scrollback are ignored."""
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
     if not lines:
         return False
     tail = ' '.join(lines[-2:])
-    return ('@nova-os' in tail and bool(re.search(r'[$#§>]\s*$', lines[-1])))
+    marker = r'(?:[$#§>]|[“”‘’\'"`]{1,3})(?:\s*[_▁])?\s*$'
+    return '@nova-os' in tail and re.search(marker, lines[-1]) is not None
 
 
 def login_screen_visible(text, username):
@@ -293,8 +304,7 @@ class InstallerRun:
             )
             self.qmp.text(password)
             self.wait_for(f'authenticated shell for {username}',
-                          lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
-                          45)
+                          lambda text: authenticated_shell_prompt(text, username), 45)
         elif 'password' in normalized:
             self.qmp.type_text(password)
             self.qmp.key('ret')
