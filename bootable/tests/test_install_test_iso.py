@@ -35,6 +35,8 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.authenticated_shell_prompt('nova@nova-os:~$', 'nova'))
         self.assertTrue(installer_test.authenticated_shell_prompt('nova@nova-os:“\' ', 'nova'))
         self.assertTrue(installer_test.authenticated_shell_prompt('smokeadmin@nova-os:~§ _', 'smokeadmin'))
+        self.assertTrue(installer_test.authenticated_shell_prompt('smokeadm in@nova-os :“§ _', 'smokeadmin'))
+        self.assertTrue(installer_test.authenticated_shell_prompt('smokeadmin@nova-os !“$', 'smokeadmin'))
         self.assertFalse(installer_test.authenticated_shell_prompt('nova@nova-os:~$ echo hi', 'nova'))
         self.assertFalse(installer_test.authenticated_shell_prompt('smokeadmin@nova-os:~$', 'nova'))
         prompt = 'NOVA OS (Ubuntu 24.04 LTS) nova-os tty3\nnova-os login:'

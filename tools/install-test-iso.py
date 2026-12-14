@@ -71,13 +71,18 @@ def active_console_login_prompt(text, expected_tty=None):
 
 
 def authenticated_shell_prompt(text, username):
-    """Recognize a user shell even when OCR confuses '$' with quote glyphs."""
+    """Recognize a user shell despite OCR splitting names or mangling '$'."""
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
     if not lines:
         return False
-    marker = r'(?:[$#§>]|[“”‘’\'"`]{1,3})(?:\s*[_▁])?\s*$'
-    prompt = rf'^{re.escape(username.lower())}@nova-os\s*(?::.*)?{marker}'
-    return re.search(prompt, lines[-1]) is not None
+    account = re.sub(r'\s+', '', username.lower()) + '@nova-os'
+    candidate = re.sub(r'\s+', '', lines[-1])
+    if not candidate.startswith(account):
+        return False
+    tail = candidate[len(account):]
+    prefix = r"[:~./a-z0-9_!|“”‘’'\"`-]*"
+    marker = r"(?:[$#§>]|[“”‘’'\"`]){1,3}_?"
+    return re.fullmatch(prefix + marker, tail) is not None
 
 
 def active_shell_prompt(text):
