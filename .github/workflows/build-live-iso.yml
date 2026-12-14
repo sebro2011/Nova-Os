@@ -1,11 +1,6 @@
 name: Build NOVA OS Live ISO
 
-# Produces bootable/out artifacts:
-#   nova-os-live.iso            hybrid BIOS/UEFI live image (Ubuntu 24.04 LTS + NOVA desktop)
-#   nova-os-live.iso.sha256     checksum
-#   nova-app-<tag>.tar.gz       NOVA web bundle for in-place updates (Settings → Updates)
-#   nova-app-<tag>.tar.gz.sha256  checksum
-#   nova-app-<tag>.tar.gz.manifest.json (+ .sig)  signed tag/name/size/digest
+# Produces an Ubuntu-based KDE Plasma PC ISO and its checksum/package manifest.
 #
 # Runs on GitHub-hosted runners because building the image needs root + Ubuntu
 # mirror access, which the project sandbox does not have. Triggered manually or
@@ -20,12 +15,12 @@ on:
         default: ''
         type: string
       test_after_build:
-        description: 'Optical-boot the fresh build in BIOS and UEFI (no publishing unless explicitly requested)'
+        description: 'Optical-boot a normal fresh ISO in BIOS and UEFI; do not combine with installer-test mode'
         required: false
         default: false
         type: boolean
       test_install_after_build:
-        description: 'Install into new disposable QEMU disks, then test login, reboot and file persistence (BIOS + UEFI)'
+        description: 'Build an installer-test-only ISO and test install/login/reboot/persistence (BIOS + UEFI); optical boot is a separate normal-ISO run'
         required: false
         default: false
         type: boolean
@@ -96,19 +91,90 @@ jobs:
           run-id: ${{ inputs.boot_diagnostics_run }}
           pattern: nova-boot-*
           path: evidence
+      - name: Install boot evidence inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil tesseract-ocr
       - name: Expose compact evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json
+          import base64, io, json, re, subprocess
           from pathlib import Path
+          from PIL import Image, ImageEnhance, ImageOps
+          shades = '@%#*+=-:. '
           for result in sorted(Path('evidence').glob('*/result.json')):
-              frames = sorted(result.parent.glob('screen-*.txt'))
-              text = result.read_text()
-              for frame in frames[-2:]:
-                  text += '\n' + frame.name + '\n' + frame.read_text()[:6000]
-              # Workflow command escaping: artifact text cannot inject commands.
-              escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::notice title=' + result.parent.name + '::' + escaped)
+              folder = result.parent
+              report = result.read_text()
+              preview_b64 = ''
+              frames = sorted(folder.glob('screen-*.txt'))
+              for frame in frames[-4:]:
+                  report += '\n' + frame.name + '\n' + frame.read_text(errors='replace')[:4000]
+                  png = frame.with_suffix('.png')
+                  if png.is_file() and frame in frames[-2:]:
+                      for psm in ('6', '11', '12'):
+                          ocr = subprocess.run(['tesseract', str(png), 'stdout', '--psm', psm],
+                                               capture_output=True, text=True, timeout=20).stdout
+                          report += f'\n{frame.name} OCR psm={psm}:\n{ocr[:2000]}'
+              latest = frames[-1].with_suffix('.png') if frames else None
+              if latest and latest.is_file():
+                  with Image.open(latest) as image:
+                      image = image.convert('L').resize((72, 28))
+                      pixels = list(image.getdata())
+                      ascii_screen = '\n'.join(''.join(shades[p * (len(shades)-1) // 256]
+                                                        for p in pixels[y*72:(y+1)*72])
+                                                   for y in range(28))
+                  report += '\nLast screenshot grayscale map:\n' + ascii_screen
+                  with Image.open(latest) as image:
+                      preview = image.convert('RGB').resize((240, 135))
+                      buffer = io.BytesIO()
+                      preview.save(buffer, format='JPEG', quality=25)
+                  preview_b64 = base64.b64encode(buffer.getvalue()).decode('ascii')
+              for name in ('qemu.log', 'serial.log'):
+                  path = folder / name
+                  if path.is_file():
+                      report += f'\n{name} tail:\n' + path.read_text(errors='replace')[-2500:]
+              report = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', ' ', report)
+              report = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', report)
+              escaped = report.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::notice title=' + folder.name + '::' + escaped)
+              timeline = '\n'.join(frame.name + ': ' + frame.read_text(errors='replace')[:500].replace('\n', ' / ')
+                                      for frame in frames)
+              timeline = timeline.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::notice title={folder.name} OCR timeline::' + timeline)
+              for frame in frames:
+                  try:
+                      second = int(frame.stem.split('-')[1].removesuffix('s'))
+                  except (IndexError, ValueError):
+                      continue
+                  if second == 60:
+                      image_path = frame.with_suffix('.png')
+                      if image_path.is_file():
+                          with Image.open(image_path) as image:
+                              preview = image.convert('RGB').resize((360, 270))
+                              buffer = io.BytesIO()
+                              preview.save(buffer, format='JPEG', quality=35)
+                          payload = base64.b64encode(buffer.getvalue()).decode('ascii')
+                          for index in range(0, len(payload), 1600):
+                              part = payload[index:index+1600]
+                              print(f'::notice title={folder.name} {frame.name} image {index//1600+1}::' + part)
+                          variants = []
+                          for psm in ('6', '11', '12'):
+                              output = subprocess.run(['tesseract', str(image_path), 'stdout', '--psm', psm],
+                                                      capture_output=True, text=True, timeout=20).stdout
+                              variants.append(f'psm={psm}: {output[:1000]}')
+                          with Image.open(image_path) as source:
+                              width, height = source.size
+                              crop = source.convert('L').crop((width//5, height//5, 4*width//5, 4*height//5))
+                              crop = ImageOps.autocontrast(crop).resize((1200, 900))
+                              crop = ImageEnhance.Contrast(crop).enhance(2.0)
+                              enhanced = Path('/tmp/nova-boot-dialog-enhanced.png')
+                              crop.save(enhanced)
+                          for psm in ('6', '11'):
+                              output = subprocess.run(['tesseract', str(enhanced), 'stdout', '--psm', psm],
+                                                      capture_output=True, text=True, timeout=20).stdout
+                              variants.append(f'enhanced psm={psm}: {output[:1500]}')
+                          variant_text = '\n'.join(variants).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                          print(f'::notice title={folder.name} {frame.name} OCR variants::' + variant_text)
           PY
 
   installer-diagnostics:
@@ -129,28 +195,54 @@ jobs:
           run-id: ${{ inputs.installer_diagnostics_run }}
           pattern: nova-install-*
           path: evidence
+      - name: Install installer evidence inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil tesseract-ocr
       - name: Expose installer result and OCR evidence in check annotations
         run: |
           python3 - <<'PY'
-          import json
+          import base64, io, json, re, subprocess
           from pathlib import Path
-          import re
+          from PIL import Image
           for result in sorted(Path('evidence').glob('**/result.json')):
+              folder = result.parent
               text = result.read_text()
-              ocr = result.parent / 'ocr.log'
+              files = sorted(path for path in folder.rglob('*') if path.is_file())
+              text += '\nEvidence files: ' + ', '.join(f'{p.relative_to(folder)} ({p.stat().st_size})' for p in files)
+              ocr = folder / 'ocr.log'
               if ocr.exists():
-                  text += '\nFinal OCR frames:\n' + ocr.read_text()[-2400:]
-              for frame in sorted(result.parent.glob('stage-*.txt'))[-1:]:
-                  text += '\n' + frame.name + '\n' + frame.read_text()[:800]
-              serial = result.parent / 'serial.log'
+                  text += '\nOCR log tail:\n' + ocr.read_text(errors='replace')[-5000:]
+              frames = sorted(folder.glob('stage-*.txt'))
+              for frame in frames[-4:]:
+                  text += '\n' + frame.name + '\n' + frame.read_text(errors='replace')[:2000]
+                  png = frame.with_suffix('.png')
+                  if png.is_file():
+                      for psm in ('6', '11', '12'):
+                          ocr_text = subprocess.run(['tesseract', str(png), 'stdout', '--psm', psm],
+                                                    capture_output=True, text=True, timeout=20).stdout
+                          text += f'\n{frame.name} OCR psm={psm}:\n{ocr_text[:1500]}'
+              serial = folder / 'serial.log'
               if serial.exists():
                   serial_text = serial.read_text(errors='replace')
                   serial_text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', ' ', serial_text)
                   serial_text = re.sub(r'\x1b\].*?(?:\x07|\x1b\\)', ' ', serial_text, flags=re.S)
                   serial_text = re.sub(r'[\x00-\x1f]+', ' ', serial_text)
                   text += '\nInstaller serial text:\n' + ' '.join(serial_text.split())[-3500:]
+              text = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]', ' ', text)
               escaped = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print('::notice title=' + result.parent.name + ' installer diagnostics::' + escaped)
+              print('::notice title=' + folder.name + ' installer diagnostics::' + escaped)
+              screenshots = sorted(folder.glob('stage-*.png'))
+              if screenshots:
+                  with Image.open(screenshots[-1]) as image:
+                      preview = image.convert('RGB')
+                      preview.thumbnail((480, 360))
+                      buffer = io.BytesIO()
+                      preview.save(buffer, format='JPEG', quality=40)
+                  payload = base64.b64encode(buffer.getvalue()).decode('ascii')
+                  for index in range(0, len(payload), 1600):
+                      part = payload[index:index+1600]
+                      print(f'::notice title={folder.name} latest installer screenshot {index//1600+1}::' + part)
           PY
 
   boot-test:
@@ -164,7 +256,11 @@ jobs:
 
   boot-built-iso:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && needs.build.result == 'success'
+    # Installer-test ISOs deliberately contain only the installer GRUB entry;
+    # never run the ordinary desktop-boot smoke test against that test-only image.
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.test_after_build &&
+      !inputs.test_install_after_build && needs.build.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/boot-test-iso.yml
@@ -271,7 +367,10 @@ jobs:
 
   publish-tested-iso:
     needs: [build, boot-built-iso]
-    if: github.event_name == 'workflow_dispatch' && inputs.test_after_build && inputs.publish_tested_release != ''
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.test_after_build &&
+      !inputs.test_install_after_build && inputs.publish_tested_release != '' &&
+      needs.build.result == 'success' && needs.boot-built-iso.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -333,42 +432,10 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install
-        run: npm ci --no-audit --no-fund
-
-      - name: Verify (typecheck + lint + tests)
-        run: npm run typecheck && npm run lint && npm test
-
-      - name: Validate Ubuntu image configuration
+      - name: Validate KDE PC image configuration
         run: |
           bash bootable/tests/test-image-config.sh
           python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
-
-      - name: Build NOVA production bundle
-        run: npm run build
-
-      - name: Package NOVA app bundle for in-place updates (tags only)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          set -e
-          mkdir -p out
-          TAG="${GITHUB_REF_NAME}"
-          tar -czf "out/nova-app-${TAG}.tar.gz" -C dist .
-          (cd out && sha256sum "nova-app-${TAG}.tar.gz" > "nova-app-${TAG}.tar.gz.sha256")
-          ls -la out/
-
-      - name: Sign and verify release manifest against pinned image public keys
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          NOVA_UPDATE_SIGNING_KEY: ${{ secrets.NOVA_UPDATE_SIGNING_KEY }}
-        run: |
-          python3 tools/sign-nova-update.py --tag "$GITHUB_REF_NAME" \
-            --archive "out/nova-app-${GITHUB_REF_NAME}.tar.gz" --output-dir out
 
       - name: Install image build tooling
         run: |
@@ -376,7 +443,7 @@ jobs:
           sudo apt-get install -y debootstrap squashfs-tools xorriso mtools \
             grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
 
-      - name: Build the live ISO
+      - name: Build the live PC ISO
         id: iso_build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -387,7 +454,7 @@ jobs:
           mkdir -p out
           set +e
           sudo UBUNTU_SUITE=noble NOVA_INSTALLER_TEST_DEFAULT="$NOVA_INSTALLER_TEST_DEFAULT" \
-            SKIP_NOVA_BUILD=1 REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
+            REPO_ROOT="$GITHUB_WORKSPACE" bash bootable/build-iso.sh > /tmp/iso-build.log 2>&1
           code=$?
           tail -n 120 /tmp/iso-build.log
           if [ "$code" -ne 0 ]; then
@@ -451,11 +518,11 @@ jobs:
             out/image-source.json
           retention-days: 14
 
-      - name: Attach ISO to a GitHub Release (tags only)
+      - name: Attach PC ISO to a GitHub Release (tags only)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest "out/nova-app-${GITHUB_REF_NAME}.tar.gz" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.sha256" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json" "out/nova-app-${GITHUB_REF_NAME}.tar.gz.manifest.json.sig" --title "NOVA OS Live $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest out/image-source.json --title "NOVA OS PC $GITHUB_REF_NAME" --generate-notes
 
       - name: Attach manual ISO build to an existing matching release
         if: github.event_name == 'workflow_dispatch' && inputs.upload_release != ''
@@ -469,4 +536,4 @@ jobs:
           [[ "$EXPECTED_SHA" == "$(git rev-parse HEAD)" ]] || { echo 'Release/source commit mismatch; refusing upload' >&2; exit 1; }
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           # No --clobber: never silently replace an existing ISO/checksum.
-          gh release upload "$RELEASE_TAG" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest --repo "$GITHUB_REPOSITORY"
+          gh release upload "$RELEASE_TAG" out/nova-os-live.iso out/nova-os-live.iso.sha256 out/nova-os-live.iso.manifest out/image-source.json --repo "$GITHUB_REPOSITORY"

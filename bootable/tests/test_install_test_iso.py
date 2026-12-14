@@ -13,10 +13,24 @@ loader.exec_module(installer_test)
 
 
 class InstallerTestHelperTests(unittest.TestCase):
-    def test_only_expected_desktop_ocr_is_accepted(self):
-        self.assertTrue(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
+    def test_only_plasma_desktop_ocr_is_accepted(self):
+        self.assertTrue(installer_test.desktop_visible('Application Launcher Home Trash'))
+        self.assertTrue(installer_test.desktop_visible('Plasma Home Trash'))
         self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
-        self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files'))
+        self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
+
+    def test_login_detection_accepts_sddm_and_console_prompts(self):
+        self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
+        self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
+        self.assertTrue(installer_test.login_screen_visible('Password:', 'nova'))
+        self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
+        shell = 'nova-os tty3 login:\nWelcome to Ubuntu 24.04\nnova@nova-os:~$ nova-test-login-2026: command not found\nnova@nova-os:~$'
+        self.assertFalse(installer_test.login_screen_visible(shell, 'nova'))
+        self.assertFalse(installer_test.login_screen_visible(
+            'Welcome to Firefox DuckDuckGo Password nova-test-login-2026', 'nova'))
+        self.assertFalse(installer_test.active_console_login_prompt(shell))
+        self.assertTrue(installer_test.active_shell_prompt(shell))
+        self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'

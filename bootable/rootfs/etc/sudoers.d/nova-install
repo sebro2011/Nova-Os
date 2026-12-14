@@ -1,4 +1,3 @@
-# The kiosk user may run ONLY the NOVA installer as root, nothing else,
-# and only on the live image. The installer removes this file from the
-# installed system so an installed NOVA OS has no sudo rights at all.
+# The temporary live-session user may run ONLY the disk installer as root.
+# The installer removes this rule from the installed PC system.
 nova ALL=(root) NOPASSWD: /usr/local/sbin/nova-install

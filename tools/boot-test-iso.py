@@ -17,8 +17,12 @@ import time
 
 
 def desktop_visible(text):
-    words = set(text.lower().split())
-    return 'nova' in words and 'desktop' in words and len(words & {'files', 'terminal', 'notes'}) >= 2
+    """Recognize KDE Plasma's live desktop from panel and desktop-folder labels."""
+    import re
+    words = set(re.findall(r'[a-z]+', text.lower()))
+    plasma_panel = bool(words & {'launcher', 'applications', 'plasma'})
+    desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
+    return plasma_panel and desktop_surface
 
 
 class QMP:

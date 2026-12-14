@@ -1,2 +1,0 @@
-# Power/Wi-Fi use the unprivileged desktop session bridge and normal OS
-# authorization. No passwordless sudo grant or polkit override is shipped.
