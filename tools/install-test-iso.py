@@ -166,6 +166,13 @@ class InstallerRun:
         self.evidence = evidence
         self.frame_number = 0
         self.last_ocr = None
+        self.started = time.monotonic()
+        self.milestones = []
+
+    def mark(self, name, **details):
+        event = {'name': name, 'elapsed_seconds': round(time.monotonic() - self.started, 2), **details}
+        self.milestones.append(event)
+        print('MILESTONE ' + json.dumps(event, sort_keys=True), flush=True)
 
     def capture(self, keep=False):
         ppm = self.work / 'screen.ppm'
@@ -256,10 +263,12 @@ class InstallerRun:
             self.wait_for(f'authenticated shell for {username}',
                           lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
                           45)
+            self.mark('account.login.success', username=username, method='getty', vt=selected_vt)
         elif 'password' in normalized:
             self.qmp.type_text(password)
             self.qmp.key('ret')
             self.wait_for(f'graphical session for {username}', desktop_visible, 120)
+            self.mark('account.login.success', username=username, method='sddm', vt=selected_vt)
         else:
             raise RuntimeError(f'Login prompt for {username} was not explicit; refusing to type into an unknown screen')
 
@@ -288,7 +297,7 @@ class InstallerRun:
                 last_text = screen
                 if desktop_visible(screen):
                     self.capture(keep=True)
-                    print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
+                    self.mark('desktop.session.ready', vt=vt, evidence='OCR')
                     return screen
 
                 # Some greeter/lock-screen themes reveal controls only after a
@@ -301,7 +310,7 @@ class InstallerRun:
                     activated.add(vt)
                     if desktop_visible(screen):
                         self.capture(keep=True)
-                        print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
+                        self.mark('desktop.session.ready', vt=vt, evidence='OCR after greeter wake')
                         return screen
 
                 if (vt in submitted or vt not in (1, 2, 7)
@@ -385,7 +394,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                         '-drive', f'if=pflash,format=raw,file={work / "vars.fd"}']
         result = {'firmware': firmware, 'iso_sha256': iso_sha256, 'installed': False, 'iso_ejected': False,
                   'daily_login': False, 'desktop_detected': False, 'file_created': False,
-                  'rebooted': False, 'file_persisted': False,
+                  'admin_login': False, 'rebooted': False, 'file_persisted': False, 'milestones': [],
                   'method': 'fresh temporary qcow2 disk, optical ISO, no host block devices, no network',
                   'limits': 'Disposable VM acceptance only; not real-hardware, Secure Boot, or release certification.'}
         (evidence / 'qemu-command.json').write_text(json.dumps(command, indent=2) + '\n')
@@ -488,6 +497,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 else:
                     run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
                 result['installed'] = True
+                run.mark('installer.completed')
                 if installer_default:
                     # Test serial output is mirrored for deterministic dialog
                     # markers, while /dev/tty keeps whiptail visible in VGA.
@@ -514,9 +524,12 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 # image so UEFI must continue from the newly installed disk.
                 eject_installer_iso(qmp, iso)
                 result['iso_ejected'] = True
+                run.mark('installer.iso.ejected')
                 reset_count = reset_event_count(qmp.events)
                 qmp.key('y'); qmp.key('ret')
+                run.mark('installer.first_reboot.requested', reset_events_before=reset_count)
                 run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
+                run.mark('installer.first_reboot.observed', reset_events_after=reset_event_count(qmp.events))
                 # Authenticate the installed daily account on a real getty as
                 # well as checking that the KDE graphical session is usable.
                 run.switch_vt(3)
@@ -533,25 +546,42 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     raise RuntimeError(f'{desktop_error}; installed display-manager diagnostics: {diagnostics}') from desktop_error
                 result['desktop_detected'] = True
 
-                # Create the marker as the unprivileged daily account on its authenticated getty.
+                # Write and verify a fully qualified marker as nova, then flush it
+                # before reboot. Keep ownership/mode/path visible in OCR evidence.
                 run.switch_vt(nova_tty)
                 time.sleep(1)
-                qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
-                run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
+                marker_command = (
+                    f'marker="$HOME/Documents/{PERSISTENCE_FILE}"; '
+                    'mkdir -p "$(dirname "$marker")" && '
+                    'printf nova-persistence-check > "$marker" && chmod 600 "$marker" && '
+                    'sync && test -f "$marker" && '
+                    'test "$(stat -c %U "$marker")" = "$USER" && '
+                    'echo NOVA_MARKER_PRE_REBOOT_OK')
+                qmp.text(marker_command)
+                run.wait_for('pre-reboot marker existence, owner and sync',
+                             lambda text: 'nova_marker_pre_reboot_ok' in text, 45)
                 result['file_created'] = True
-                qmp.text('sync; echo filesynced')
-                run.wait_for('file synchronized to disk', lambda text: 'filesynced' in text, 30)
+                run.mark('persistence.marker.synced', username='nova', path=f'/home/nova/Documents/{PERSISTENCE_FILE}', mode='0600')
 
-                # Use the separate installed administrator's password-authenticated sudo to reboot.
+                # Capture the reset baseline BEFORE issuing the reboot command:
+                # QEMU may emit RESET while sudo is still presenting its prompt.
                 run.switch_vt(4)
                 run.login(TEST_ADMIN_NAME, TEST_ADMIN_PASSWORD, 90)
-                qmp.text('sudo reboot')
+                result['admin_login'] = True
+                run.qmp.text('sudo -v')
                 run.wait_for('administrator sudo password prompt',
                              lambda text: sudo_password_prompt(text, TEST_ADMIN_NAME), 30)
-                reset_count = reset_event_count(qmp.events)
                 qmp.text(TEST_ADMIN_PASSWORD)
+                run.wait_for('administrator sudo authentication',
+                             lambda text: f'{TEST_ADMIN_NAME}@nova-os' in text and '$' in text,
+                             30)
+                run.mark('admin.sudo.authenticated', username=TEST_ADMIN_NAME)
+                reset_count = reset_event_count(qmp.events)
+                run.mark('admin.reboot.requested', reset_events_before=reset_count)
+                qmp.text('sudo systemctl reboot')
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
+                run.mark('admin.reboot.observed', reset_events_after=reset_event_count(qmp.events))
 
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
@@ -559,12 +589,19 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 run.switch_vt(nova_tty)
                 time.sleep(1)
-                qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
-                run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
+                marker_check = (
+                    f'marker="$HOME/Documents/{PERSISTENCE_FILE}"; '
+                    'if test -f "$marker" && test "$(stat -c %U "$marker")" = "$USER"; '
+                    'then echo NOVA_MARKER_POST_REBOOT_OK; else echo NOVA_MARKER_POST_REBOOT_MISSING; fi')
+                qmp.text(marker_check)
+                run.wait_for('post-reboot marker at same path with same owner',
+                             lambda text: 'nova_marker_post_reboot_ok' in text or 'nova_marker_post_reboot_missing' in text,
+                             45)
                 final_text = run.capture(keep=True).lower()
-                if 'persistok' not in final_text:
-                    raise RuntimeError('Persistence check did not confirm the marker file after reboot')
+                if 'nova_marker_post_reboot_ok' not in final_text:
+                    raise RuntimeError('Persistence check did not find the owned marker at /home/nova/Documents after reboot')
                 result['file_persisted'] = True
+                run.mark('persistence.marker.verified_after_reboot', username='nova', path=f'/home/nova/Documents/{PERSISTENCE_FILE}')
                 result['elapsed_seconds'] = round(time.monotonic() - started)
                 print(f'{firmware}: installer, login, desktop, reboot and file persistence passed', flush=True)
         except Exception as error:
@@ -581,6 +618,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     process.kill()
                     process.wait()
             result['elapsed_seconds'] = round(time.monotonic() - started)
+            if 'run' in locals():
+                result['milestones'] = run.milestones
             (evidence / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
 
 
