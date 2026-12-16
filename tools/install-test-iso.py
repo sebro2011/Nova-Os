@@ -26,12 +26,15 @@ PERSISTENCE_FILE = 'installpersistcheck'
 
 
 def desktop_visible(text):
-    """Recognize a Plasma desktop from its panel/desktop labels, not a web UI."""
+    """Recognize Plasma labels or an app window plus the panel clock/date."""
     normalized = text.lower()
     words = set(re.findall(r'[a-z]+', normalized))
-    plasma_panel = ('launcher' in words or 'applications' in words or 'plasma' in words)
+    plasma_panel = bool(words & {'launcher', 'applications', 'plasma'})
     desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
-    return plasma_panel and desktop_surface
+    panel_clock = (bool(re.search(r'\b\d{1,2}:\d{2}\b', text)) and
+                   bool(re.search(r'\b\d{1,2}\s+[A-Z][a-z]{2}\s+20\d{2}\b', text)))
+    desktop_app = bool(words & {'firefox', 'dolphin', 'konsole', 'systemsettings'})
+    return (plasma_panel and desktop_surface) or (panel_clock and desktop_app)
 
 
 def active_console_login_prompt(text):
