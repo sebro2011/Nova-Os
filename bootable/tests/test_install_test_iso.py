@@ -33,6 +33,10 @@ class InstallerTestHelperTests(unittest.TestCase):
             'Welcome to Firefox DuckDuckGo Password nova-test-login-2026', 'nova'))
         self.assertFalse(installer_test.active_console_login_prompt(shell))
         self.assertTrue(installer_test.active_shell_prompt(shell))
+        self.assertTrue(installer_test.console_password_prompt(
+            'nova-os tty4 login smokeadmin Password:', 'smokeadmin'))
+        self.assertFalse(installer_test.console_password_prompt(
+            'smokeadmin Password', 'smokeadmin'))
         self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):

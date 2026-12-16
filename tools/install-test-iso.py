@@ -52,6 +52,12 @@ def active_shell_prompt(text):
     return ('@nova-os' in tail and bool(re.search(r'[$#§>]\s*$', lines[-1])))
 
 
+def console_password_prompt(text, username):
+    """Distinguish a getty password prompt from an SDDM session prompt."""
+    words = set(re.findall(r'[a-z]+', text.lower()))
+    return username.lower() in words and 'password' in words and 'tty' in words
+
+
 def login_screen_visible(text, username):
     """Match an active login prompt, not browser copy or console scrollback."""
     if active_console_login_prompt(text):
@@ -264,6 +270,12 @@ class InstallerRun:
                           lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
                           45)
             self.mark('account.login.success', username=username, method='getty', vt=selected_vt)
+        elif console_password_prompt(screen, username):
+            self.qmp.text(password)
+            self.wait_for(f'authenticated shell for {username}',
+                          lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
+                          45)
+            self.mark('account.login.success', username=username, method='getty-password-prompt', vt=selected_vt)
         elif 'password' in normalized:
             self.qmp.type_text(password)
             self.qmp.key('ret')
