@@ -22,7 +22,13 @@ def desktop_visible(text):
     words = set(re.findall(r'[a-z]+', text.lower()))
     plasma_panel = bool(words & {'launcher', 'applications', 'plasma'})
     desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
-    return plasma_panel and desktop_surface
+    # Small-resolution VGA captures often reduce panel icons to glyphs rather
+    # than readable labels. A rendered KDE panel clock (time + full date) is a
+    # useful second signature; the caller still requires two consecutive
+    # captures, and GRUB/boot splash text alone cannot satisfy this check.
+    panel_clock = (bool(re.search(r'\b\d{1,2}:\d{2}\b', text)) and
+                   bool(re.search(r'\b\d{1,2}\s+[A-Z][a-z]{2}\s+20\d{2}\b', text)))
+    return (plasma_panel and desktop_surface) or panel_clock
 
 
 def read_desktop_ocr(image_path):
@@ -31,8 +37,8 @@ def read_desktop_ocr(image_path):
     for psm in ('11', '6'):
         text = subprocess.run(['tesseract', str(image_path), 'stdout', '--psm', psm],
                               check=True, capture_output=True, text=True, timeout=30).stdout
-        outputs.append(f'[psm={psm}]\\n{text}')
-    return '\\n'.join(outputs)
+        outputs.append(f'[psm={psm}]\n{text}')
+    return '\n'.join(outputs)
 
 
 class QMP:

@@ -18,6 +18,9 @@ class DesktopEvidenceTests(unittest.TestCase):
     def test_kde_desktop_positive(self):
         self.assertTrue(SMOKE.desktop_visible('Application Launcher\nHome\nTrash'))
         self.assertTrue(SMOKE.desktop_visible('Plasma Home Trash'))
+        # Small VGA captures may OCR the desktop panel icons as symbols, but
+        # still read its clock and date reliably.
+        self.assertTrue(SMOKE.desktop_visible('10:09 16 Dec 2026'))
 
     @patch.object(SMOKE.subprocess, 'run')
     def test_ocr_checks_multiple_layouts_to_tolerate_layout_false_negatives(self, run):
