@@ -59,6 +59,12 @@ def console_password_prompt(text, username):
     return username.lower() in words and 'password' in words and 'tty' in words
 
 
+def active_password_prompt(text):
+    """Only accept a password prompt on the current screen's last input line."""
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    return bool(lines and re.search(r'\bpassword:\s*$', lines[-1]))
+
+
 def login_screen_visible(text, username):
     """Match an active login prompt, not browser copy or console scrollback."""
     if active_console_login_prompt(text):
@@ -93,8 +99,12 @@ def eject_installer_iso(qmp, iso):
 
 
 def sudo_password_prompt(text, username):
-    """Recognize the sudo prompt despite common OCR substitutions."""
-    words = set(re.findall(r'[a-z]+', text.lower()))
+    """Recognize the current sudo prompt, not stale scrollback, despite OCR errors."""
+    if active_shell_prompt(text):
+        return False
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    current = ' '.join(lines[-2:])
+    words = set(re.findall(r'[a-z]+', current))
     return username.lower() in words and 'sudo' in words and any(word.startswith('pass') for word in words)
 
 
@@ -265,7 +275,7 @@ class InstallerRun:
         normalized = screen.lower()
         if active_console_login_prompt(screen):
             self.qmp.text(username)
-            self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
+            self.wait_for(f'active password prompt for {username}', active_password_prompt, 45)
             self.qmp.text(password)
             self.wait_for(f'authenticated shell for {username}',
                           lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,

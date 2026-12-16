@@ -28,6 +28,9 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('Password:', 'nova'))
+        self.assertTrue(installer_test.active_password_prompt('nova-os tty3 login nova\nPassword:'))
+        self.assertFalse(installer_test.active_password_prompt(
+            'Password:\nWelcome to Ubuntu\nnova@nova-os:~$'))
         self.assertFalse(installer_test.login_screen_visible('KDE Plasma Desktop', 'nova'))
         shell = 'nova-os tty3 login:\nWelcome to Ubuntu 24.04\nnova@nova-os:~$ nova-test-login-2026: command not found\nnova@nova-os:~$'
         self.assertFalse(installer_test.login_screen_visible(shell, 'nova'))
@@ -62,6 +65,8 @@ class InstallerTestHelperTests(unittest.TestCase):
             '[sudo] password for smokeadmin:', 'smokeadmin'))
         self.assertFalse(installer_test.sudo_password_prompt(
             'smokeadmin@nova-os:~$ sudo reboot', 'smokeadmin'))
+        self.assertFalse(installer_test.sudo_password_prompt(
+            '[sudo] password for smokeadmin:\\nsmokeadmin@nova-os:~$', 'smokeadmin'))
 
     def test_reset_events_are_counted_as_qmp_event_names(self):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
