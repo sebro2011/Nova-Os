@@ -86,7 +86,7 @@ jobs:
         env:
           RUN_ID: ${{ inputs.boot_diagnostics_run }}
         run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.boot_diagnostics_run }}
@@ -190,7 +190,7 @@ jobs:
         env:
           RUN_ID: ${{ inputs.installer_diagnostics_run }}
         run: '[[ "$RUN_ID" =~ ^[0-9]+$ ]]'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.installer_diagnostics_run }}
@@ -284,7 +284,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install VM and OCR tooling
         run: |
           sudo apt-get update
@@ -294,7 +294,7 @@ jobs:
           fi
       - name: Download ISO from this build
         if: inputs.installer_test_image_run == ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: nova-os-live-iso
           path: iso-download
@@ -305,7 +305,7 @@ jobs:
         run: '[[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ ]]'
       - name: Download ISO from previous build
         if: inputs.installer_test_image_run != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.installer_test_image_run }}
@@ -343,7 +343,7 @@ jobs:
             --output "install-evidence/${FIRMWARE}"
       - name: Upload installer evidence, including failures
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nova-install-${{ matrix.firmware }}-${{ github.run_id }}
           path: install-evidence/
@@ -377,7 +377,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: nova-os-live-iso
           path: tested-iso
@@ -431,7 +431,7 @@ jobs:
             echo "Installer test mode cannot publish a tested ISO" >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.ref }}
 
@@ -504,7 +504,7 @@ jobs:
 
       - name: Upload build log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nova-ubuntu-build-log
           path: /tmp/iso-build.log
@@ -513,7 +513,7 @@ jobs:
 
       - name: Upload ISO artifact
         if: always() && steps.iso_build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nova-os-live-iso
           path: |

@@ -41,7 +41,7 @@ jobs:
       matrix:
         firmware: [bios, uefi]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install virtual machine and evidence tooling
         run: |
           sudo apt-get update
@@ -64,7 +64,7 @@ jobs:
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nova-os-live.iso --pattern nova-os-live.iso.sha256 --dir iso-download
       - name: Download fresh same-run test ISO
         if: inputs.artifact_name != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact_name }}
           path: iso-download
@@ -89,7 +89,7 @@ jobs:
             --sha256 "$ISO_SHA256" --firmware "$FIRMWARE" --timeout 600 --output boot-evidence
       - name: Upload screenshots and diagnostics (including failures)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nova-boot-${{ matrix.firmware }}-${{ github.run_id }}
           path: boot-evidence/
