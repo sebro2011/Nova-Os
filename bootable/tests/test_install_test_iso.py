@@ -18,6 +18,8 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.desktop_visible('Plasma Home Trash'))
         self.assertTrue(installer_test.desktop_visible(
             'Firefox Problem loading page DuckDuckGo 11:07 16 Dec 2026'))
+        self.assertTrue(installer_test.desktop_visible(
+            'System Settings Notifications 15:04 16 Dec 2026'))
         self.assertFalse(installer_test.desktop_visible('10:09 16 Dec 2026'))
         self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
         self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files Terminal'))

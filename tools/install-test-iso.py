@@ -33,7 +33,8 @@ def desktop_visible(text):
     desktop_surface = bool(words & {'home', 'dolphin', 'trash', 'systemsettings'})
     panel_clock = (bool(re.search(r'\b\d{1,2}:\d{2}\b', text)) and
                    bool(re.search(r'\b\d{1,2}\s+[A-Z][a-z]{2}\s+20\d{2}\b', text)))
-    desktop_app = bool(words & {'firefox', 'dolphin', 'konsole', 'systemsettings'})
+    desktop_app = (bool(words & {'firefox', 'dolphin', 'konsole', 'systemsettings'}) or
+                   {'system', 'settings'} <= words)
     return (plasma_panel and desktop_surface) or (panel_clock and desktop_app)
 
 
