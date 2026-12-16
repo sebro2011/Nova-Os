@@ -68,9 +68,10 @@ on:
     tags:
       - 'nova-os-v*'
 
+# Default to read-only. Only the build job needs write access for release
+# assets and failure comments; diagnostics and VM tests remain read-only.
 permissions:
-  contents: write # release + commit comments (failure log self-report)
-  pull-requests: write
+  contents: read
 
 jobs:
   boot-diagnostics:
@@ -411,6 +412,8 @@ jobs:
             tested-iso/image-source.json --repo "$GITHUB_REPOSITORY"
 
   build:
+    permissions:
+      contents: write # release assets + build-failure commit comment
     outputs:
       iso_sha256: ${{ steps.provenance.outputs.iso_sha256 }}
     if: github.event_name != 'workflow_dispatch' || (!inputs.boot_test_only && inputs.boot_diagnostics_run == '' && inputs.installer_diagnostics_run == '' && inputs.installer_test_image_run == '')

@@ -25,6 +25,16 @@ def desktop_visible(text):
     return plasma_panel and desktop_surface
 
 
+def read_desktop_ocr(image_path):
+    """Use two Tesseract layouts to reduce false negatives on changing screens."""
+    outputs = []
+    for psm in ('11', '6'):
+        text = subprocess.run(['tesseract', str(image_path), 'stdout', '--psm', psm],
+                              check=True, capture_output=True, text=True, timeout=30).stdout
+        outputs.append(f'[psm={psm}]\\n{text}')
+    return '\\n'.join(outputs)
+
+
 class QMP:
     def __init__(self, path):
         self.sock = socket.socket(socket.AF_UNIX)
@@ -106,8 +116,7 @@ def main():
                         png = out / f'screen-{elapsed:04d}s.png'
                         with Image.open(ppm) as image:
                             image.save(png)
-                        text = subprocess.run(['tesseract', str(png), 'stdout', '--psm', '11'],
-                                              check=True, capture_output=True, text=True, timeout=30).stdout
+                        text = read_desktop_ocr(png)
                         png.with_suffix('.txt').write_text(text)
                         print(f'{args.firmware}: {elapsed}s: {text[:300]!r}', flush=True)
                         consecutive = consecutive + 1 if desktop_visible(text) else 0

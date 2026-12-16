@@ -6,6 +6,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch, call
 
 SPEC = importlib.util.spec_from_file_location(
     'boot_smoke', Path(__file__).resolve().parents[2] / 'tools/boot-test-iso.py')
@@ -17,6 +18,16 @@ class DesktopEvidenceTests(unittest.TestCase):
     def test_kde_desktop_positive(self):
         self.assertTrue(SMOKE.desktop_visible('Application Launcher\nHome\nTrash'))
         self.assertTrue(SMOKE.desktop_visible('Plasma Home Trash'))
+
+    @patch.object(SMOKE.subprocess, 'run')
+    def test_ocr_checks_multiple_layouts_to_tolerate_layout_false_negatives(self, run):
+        run.side_effect = [
+            type('Completed', (), {'stdout': 'NOVA OS splash'})(),
+            type('Completed', (), {'stdout': 'Application Launcher Home Trash'})(),
+        ]
+        text = SMOKE.read_desktop_ocr(Path('desktop.png'))
+        self.assertTrue(SMOKE.desktop_visible(text))
+        self.assertEqual([item.args[0][-1] for item in run.call_args_list], ['11', '6'])
 
     def test_splash_grub_and_partial_desktop_rejected(self):
         for text in ('', 'NOVA OS Live', 'NOVA Initializing', 'Application Launcher',
