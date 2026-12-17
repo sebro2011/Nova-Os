@@ -1,0 +1,16 @@
+# Build artifacts
+build/
+*.o
+*.iso
+*.elf
+*.bin
+
+# Temporary & Editor files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Limine clone internals (keep boot/limine but ignore .git inside it if submodule)
+boot/limine/.git/
