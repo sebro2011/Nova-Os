@@ -21,9 +21,11 @@ CUSTOM="$(UBUNTU_MIRROR=https://mirror.example.org/ubuntu; nova_ubuntu_config; n
 grep -q 'https://mirror.example.org/ubuntu noble-updates' <<< "$CUSTOM"
 (nova_os_release | bash -n)
 (eval "$(nova_os_release)"; [[ "$ID" == nova && "$ID_LIKE" == 'ubuntu debian' && "$UBUNTU_CODENAME" == noble ]])
-bash -n "$ROOT/bootable/build-iso.sh" "$ROOT/bootable/lib/ubuntu-config.sh" \
+for script in "$ROOT/bootable/build-iso.sh" "$ROOT/bootable/lib/ubuntu-config.sh" \
   "$ROOT/bootable/rootfs/usr/local/sbin/nova-install" \
-  "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"
+  "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"; do
+    bash -n "$script"
+done
 sh -n "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"
 python3 - "$ROOT" <<'PY'
 from pathlib import Path
@@ -78,6 +80,10 @@ assert 'tee "$LOG" /dev/tty /dev/ttyS0' in install_script
 assert 'serial_note "installer completion dialog displayed"' in install_script
 assert 'serial_note "installer completion dialog dismissed"' in install_script
 assert 'serial_note "installer reboot prompt displayed"' in install_script
+assert 'swapoff -a' not in install_script
+assert 'umount -R "${DISK}"*' not in install_script
+assert install_script.index('final erase confirmation accepted') < install_script.rindex('\ncheck_disk\n') < install_script.index('parted -s "$DISK" mklabel')
+assert install_script.index('partprobe "$DISK"') < install_script.index('mkfs.ext4 -F')
 assert 'nova-account-setup --collect' in install_script
 assert install_script.index('nova-account-setup --collect') < install_script.index('parted -s "$DISK" mklabel')
 assert 'nova-account-setup --apply "$TARGET"' in install_script

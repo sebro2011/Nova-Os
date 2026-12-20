@@ -111,6 +111,7 @@ test -f "${ROOTFS}/etc/sudoers.d/nova-install"
 chown root:root "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0440 "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
+chmod 0755 "${ROOTFS}"/usr/local/sbin/{nova-install,nova-account-setup,nova-disks}
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -138,7 +139,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	fonts-dejavu-core fonts-liberation \
 	curl ca-certificates gnupg \
 	network-manager bluez pipewire-audio wireplumber \
-	sudo rsync parted dosfstools whiptail xdotool python3 openssl \
+	sudo rsync parted dosfstools e2fsprogs util-linux udev whiptail xdotool python3 openssl \
 	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.
@@ -211,7 +212,7 @@ test -x /usr/local/sbin/nova-install
 test -x /usr/local/sbin/nova-live-installer-launcher
 command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing (expected from grub2-common)' >&2; exit 1; }
 test -x /usr/local/sbin/nova-account-setup
-python3 -m py_compile /usr/local/sbin/nova-account-setup
+python3 -m py_compile /usr/local/sbin/nova-account-setup /usr/local/sbin/nova-disks
 bash -n /usr/local/sbin/nova-install /usr/local/sbin/nova-live-installer-launcher
 # Assert the Ubuntu generic kernel and native Firefox package are present.
 compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }

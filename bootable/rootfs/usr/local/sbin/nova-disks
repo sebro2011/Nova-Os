@@ -1,0 +1,71 @@
+#!/usr/bin/python3
+"""List idle disks and revalidate the selected kernel device before partitioning."""
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+GIB = 1024 ** 3
+DISK = re.compile(r'/dev/(?:(?:sd|vd|xvd)[a-z]+|nvme\d+n\d+|mmcblk\d+)')
+
+
+def usable(device):
+    if device.get("ro") not in (False, 0) or device.get("mountpoints") not in ([], [None]):
+        return False
+    # Reject holder devices (active LVM, RAID, crypt, etc.) even when unmounted.
+    return all(child.get("type") == "part" and usable(child)
+               for child in device.get("children", []))
+
+
+def eligible(disk):
+    return (disk.get("type") == "disk" and DISK.fullmatch(disk.get("name", "")) is not None
+            and disk.get("size", 0) >= 16 * GIB and usable(disk))
+
+
+def generation(disk):
+    # diskseq changes on disk replacement even if Linux reuses the device name.
+    dev = disk["maj:min"]
+    seq = (Path("/sys/dev/block") / dev / "diskseq").read_text().strip()
+    if not seq.isdecimal():
+        raise ValueError("Missing disk generation")
+    return f'{dev}:{seq}:{disk["size"]}'
+
+
+def choices(devices, identity=generation):
+    result = {}
+    for disk in devices:
+        if not eligible(disk):
+            continue
+        try:
+            token = identity(disk)
+        except (OSError, ValueError):
+            continue
+        fields = (disk.get("tran"), disk.get("model"), disk.get("serial"))
+        label = " ".join(str(value) for value in fields if value)
+        label = re.sub(r'[^a-zA-Z0-9 ._:+/-]', '?', label)
+        result[disk["name"]] = (token, f'{disk["size"] // GIB} GiB  {label}')
+    return result
+
+
+def matches(available, path, token):
+    return path in available and available[path][0] == token
+
+
+def main(args):
+    listing = subprocess.check_output([
+        "/usr/bin/lsblk", "--json", "--bytes", "--paths", "--tree", "--output",
+        "NAME,TYPE,MAJ:MIN,SIZE,RO,MOUNTPOINTS,MODEL,SERIAL,TRAN"
+    ], text=True)
+    available = choices(json.loads(listing)["blockdevices"])
+    if args == ["--list"]:
+        for path, (token, label) in available.items():
+            print(path, token, label, sep="\t")
+        return 0
+    if len(args) == 3 and args[0] == "--check":
+        return 0 if matches(available, args[1], args[2]) else 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
