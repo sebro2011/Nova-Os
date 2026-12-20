@@ -19,6 +19,12 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
         self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
 
+    def test_markers_must_be_output_not_command_echoes(self):
+        command = 'nova@nova-os:~$ test -f marker && echo persistok || echo persistfail'
+        self.assertFalse(installer_test.saw_output(command, 'persistok'))
+        self.assertFalse(installer_test.saw_output(command + '\npersistfail', 'persistok'))
+        self.assertTrue(installer_test.saw_output(command + '\nPERSISTOK\nnova@nova-os:~$', 'persistok'))
+
     def test_login_detection_accepts_sddm_and_console_prompts(self):
         self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))

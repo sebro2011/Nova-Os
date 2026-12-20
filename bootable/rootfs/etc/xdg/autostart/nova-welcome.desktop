@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=NOVA Welcome
+Exec=/usr/local/bin/nova-welcome --autostart
+OnlyShowIn=KDE;
+NoDisplay=true

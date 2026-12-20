@@ -60,7 +60,7 @@ log "debootstrap ${UBUNTU_SUITE} (${ARCH}) from ${UBUNTU_MIRROR} — this downlo
 debootstrap --arch="${ARCH}" --variant=minbase --components=main,restricted,universe,multiverse \
     --keyring="${UBUNTU_KEYRING}" --include=ca-certificates,ubuntu-keyring "${UBUNTU_SUITE}" "${ROOTFS}" "${UBUNTU_MIRROR}"
 
-# Enable Ubuntu updates/security explicitly; debootstrap only configures the base pocket.
+# Enable Ubuntu updates and security explicitly. Debootstrap only configures the base pocket.
 rm -f "${ROOTFS}/etc/apt/sources.list.d/ubuntu.sources"
 nova_ubuntu_sources > "${ROOTFS}/etc/apt/sources.list"
 
@@ -112,6 +112,7 @@ chown root:root "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0440 "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
 chmod 0755 "${ROOTFS}"/usr/local/sbin/{nova-install,nova-account-setup,nova-disks}
+chmod 0755 "${ROOTFS}/usr/local/bin/nova-welcome"
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -119,6 +120,7 @@ chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
 cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
+trap 'echo "NOVA rootfs setup failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
 # DEBIAN_FRONTEND does not suppress dpkg conffile prompts. These options
 # keep package installation noninteractive in the image-building chroot.
@@ -129,7 +131,7 @@ apt-get $APT_OPTS update --error-on=any
 # Dolphin, Konsole, Kate, office/PDF tools, and Ubuntu's maintained kernel.
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-generic linux-firmware live-boot live-boot-initramfs-tools initramfs-tools \
-	systemd-sysv systemd-resolved apparmor dbus dbus-x11 policykit-1 \
+	systemd-sysv systemd-resolved apparmor dbus dbus-x11 libpam-systemd policykit-1 \
 	xserver-xorg xserver-xorg-input-libinput sddm sddm-theme-breeze plasma-desktop plasma-workspace kwin-x11 \
 	breeze plasma-integration polkit-kde-agent-1 powerdevil kscreen bluedevil \
 	kde-cli-tools kio-extras libpam-kwallet5 kwalletmanager xdg-user-dirs \
@@ -188,6 +190,16 @@ dns=systemd-resolved
 [ifupdown]
 managed=true
 NM
+# Generate the Plasma and SDDM background from the same scalable artwork.
+wallpaper=/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png
+install -d "$(dirname "$wallpaper")"
+rsvg-convert -o "$wallpaper" /usr/share/nova/horizon.svg
+test -s "$wallpaper"
+# Render the live and installed welcome windows in both languages offline.
+config=$(mktemp -d)
+QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$config" XDG_CACHE_HOME="$config" \
+    /usr/local/bin/nova-welcome --self-test
+rm -rf -- "$config"
 # Live media uses an unprivileged temporary desktop account with SDDM
 # autologin. The installer sets its password and removes this live-only
 # autologin configuration from the installed system.
@@ -230,6 +242,7 @@ systemctl enable sddm.service NetworkManager.service systemd-resolved.service bl
 test -f /lib/systemd/system/sddm.service
 ln -sfn /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
 test -d /usr/share/sddm/themes/breeze
+printf '[General]\nbackground=%s\n' "$wallpaper" > /usr/share/sddm/themes/breeze/theme.conf.user
 test -x /usr/bin/plasma-discover
 test -x /usr/bin/nmcli
 test -x /usr/bin/wpctl
@@ -326,7 +339,7 @@ EOF
 else
 	cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
 set default=nova-live
-set timeout=5
+set timeout=10
 menuentry "NOVA OS Live" --id=nova-live {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
 	initrd /live/initrd.img

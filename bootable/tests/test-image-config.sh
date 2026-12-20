@@ -30,6 +30,8 @@ sh -n "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"
 python3 - "$ROOT" <<'PY'
 from pathlib import Path
 import json, subprocess, sys
+from xml.etree import ElementTree
+from configparser import ConfigParser
 root = Path(sys.argv[1])
 builder = (root / 'bootable/build-iso.sh').read_text()
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
@@ -43,6 +45,17 @@ for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
     assert package in chroot, f'missing PC package: {package}'
 for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova', 'dist/index.html'):
     assert legacy not in builder, f'legacy web-shell build reference remains: {legacy}'
+welcome = root / 'bootable/rootfs/usr/local/bin/nova-welcome'
+compile(welcome.read_text(), str(welcome), 'exec')
+assert '/usr/local/bin/nova-welcome --self-test' in chroot
+for asset in ('nova/horizon.svg', 'icons/hicolor/scalable/apps/nova-welcome.svg'):
+    ElementTree.parse(root / 'bootable/rootfs/usr/share' / asset)
+for entry in ('usr/share/applications/nova-welcome.desktop', 'etc/xdg/autostart/nova-welcome.desktop',
+              'usr/share/applications/nova-install.desktop'):
+    config = ConfigParser(interpolation=None)
+    config.read(root / 'bootable/rootfs' / entry)
+    assert config['Desktop Entry']['Type'] == 'Application'
+    assert config['Desktop Entry']['Exec']
 assert 'systemctl set-default graphical.target' in chroot
 assert 'systemctl enable sddm.service NetworkManager.service' in chroot
 assert 'Session=plasma.desktop' in chroot

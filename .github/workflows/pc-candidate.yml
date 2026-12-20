@@ -40,7 +40,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          sudo bash bootable/build-iso.sh 2>&1 | tee build.log
+          sudo bash bootable/build-iso.sh > build.log 2>&1 || {
+            tail -n 140 build.log
+            exit 1
+          }
+          tail -n 45 build.log
           cd out
           sha256sum -c nova-os-live.iso.sha256
           digest=$(cut -d ' ' -f1 nova-os-live.iso.sha256)

@@ -1,0 +1,214 @@
+#!/usr/bin/python3
+"""NOVA's unprivileged KDE welcome window, available offline from Applications."""
+from pathlib import Path
+import shutil
+import sys
+
+from PyQt5.QtCore import QProcess, QSettings, QSize, Qt, QTimer
+from PyQt5.QtDBus import QDBusConnection, QDBusInterface
+from PyQt5.QtGui import QIcon, QPainter, QPixmap
+from PyQt5.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
+                             QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+
+WALLPAPER = '/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png'
+INSTALL = '/usr/local/sbin/nova-install'
+SYSTEM = shutil.which('systemsettings') or 'systemsettings5'
+STYLE = """
+QWidget { color: #edf2ff; font: 10pt "Noto Sans"; }
+QWidget#main { background: #0f1729; }
+QLabel#title { font-size: 23pt; font-weight: 700; }
+QLabel#brand { color: #a2eaff; font-weight: 700; letter-spacing: 2px; }
+QLabel#detail, QCheckBox { color: #c1cde1; }
+QPushButton { background: #1b2942; border: 1px solid #30425d; border-radius: 8px;
+              text-align: left; padding: 10px 12px; }
+QPushButton:hover { background: #263959; }
+QPushButton:focus { border: 2px solid #66ddff; }
+QPushButton#primary { background: #87e6f9; color: #091526; font-weight: 700; text-align: center; }
+QPushButton#primary:hover { background: #c4f6ff; }
+QPushButton#language { background: #111c36; padding: 6px 12px; }
+"""
+
+
+class Banner(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(128)
+        self.art = QPixmap(WALLPAPER)
+
+    def paintEvent(self, event):
+        if not self.art.isNull():
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            source = self.art.rect()
+            height = min(source.height(), int(source.width() * self.height() / self.width()))
+            source.setTop((source.height() - height) // 2)
+            source.setHeight(height)
+            painter.drawPixmap(self.rect(), self.art, source)
+
+
+class Welcome(QWidget):
+    def __init__(self, live, settings):
+        super().__init__()
+        self.live = live
+        self.settings = settings
+        self.si = settings.value('language', 'en') == 'si'
+        self.setWindowTitle('NOVA Welcome')
+        self.setWindowIcon(QIcon.fromTheme('nova-welcome'))
+        self.setObjectName('main')
+        self.setStyleSheet(STYLE)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        banner = Banner()
+        outer.addWidget(banner)
+        top = QGridLayout(banner)
+        top.setContentsMargins(26, 12, 20, 14)
+        self.brand = QLabel()
+        self.brand.setObjectName('brand')
+        self.title = QLabel()
+        self.title.setObjectName('title')
+        self.language = QPushButton()
+        self.language.setObjectName('language')
+        self.language.clicked.connect(self.translate)
+        top.addWidget(self.brand, 0, 0)
+        top.addWidget(self.language, 0, 1, Qt.AlignRight)
+        top.addWidget(self.title, 1, 0, 1, 2)
+        content = QVBoxLayout()
+        content.setContentsMargins(24, 10, 24, 18)
+        content.setSpacing(14)
+        outer.addLayout(content)
+        self.message = QLabel()
+        self.message.setObjectName('detail')
+        self.message.setWordWrap(True)
+        content.addWidget(self.message)
+        self.actions = [
+            ('folder', 'Files  ·  Dolphin', 'ගොනු  ·  Dolphin', ['dolphin']),
+            ('network-wireless', 'Network & Wi-Fi', 'ජාල සහ Wi-Fi', [SYSTEM, 'kcm_networkmanagement']),
+            ('applications-internet', 'Browse  ·  Firefox', 'අන්තර්ජාලය  ·  Firefox', ['firefox']),
+            ('audio-volume-high', 'Sound', 'ශබ්දය', [SYSTEM, 'kcm_pulseaudio']),
+            ('system-software-install', 'Apps  ·  Discover', 'යෙදුම්  ·  Discover', ['plasma-discover']),
+            ('preferences-system', 'System Settings', 'පද්ධති සැකසුම්', [SYSTEM]),
+        ]
+        self.buttons = []
+        grid = QGridLayout()
+        grid.setSpacing(9)
+        for i, (icon, _, _, command) in enumerate(self.actions):
+            button = QPushButton()
+            button.setIcon(QIcon.fromTheme(icon))
+            button.setIconSize(QSize(24, 24))
+            button.clicked.connect(lambda checked, cmd=command: self.launch(cmd))
+            grid.addWidget(button, i // 2, i % 2)
+            self.buttons.append(button)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        content.addLayout(grid)
+        self.status = QLabel()
+        self.status.setObjectName('detail')
+        content.addWidget(self.status)
+        row = QHBoxLayout()
+        self.show_again = QCheckBox()
+        self.show_again.setChecked(settings.value('show', False, type=bool))
+        row.addWidget(self.show_again)
+        row.addStretch()
+        self.close_button = QPushButton()
+        self.close_button.clicked.connect(self.close)
+        row.addWidget(self.close_button)
+        self.primary = QPushButton()
+        self.primary.setObjectName('primary')
+        self.primary.clicked.connect(self.start_primary)
+        row.addWidget(self.primary)
+        content.addLayout(row)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(3000)
+        self.labels()
+        self.resize(700, self.sizeHint().height())
+
+    def translate(self):
+        self.si = not self.si
+        self.settings.setValue('language', 'si' if self.si else 'en')
+        self.labels()
+
+    def t(self, en, si):
+        return si if self.si else en
+
+    def labels(self):
+        self.language.setText(self.t('සිංහල', 'English'))
+        self.brand.setText('NOVA OS     /     ' + ('LIVE' if self.live else 'PC'))
+        self.title.setText(self.t('Welcome to NOVA', 'NOVA වෙත සාදරයෙන්'))
+        if self.live:
+            self.message.setText(self.t(
+                'Try the desktop and check your hardware. Installation erases the selected disk. '
+                'Back up your files first. Live session changes are not copied to the installed PC.',
+                'පළමුව පරිගණකයේ උපාංග පරීක්ෂා කරන්න. ස්ථාපනයේදී තෝරාගත් තැටියේ සියලු දත්ත මැකේ. '
+                'මුලින්ම ගොනු උපස්ථ කරන්න. මෙහි කරන වෙනස්කම් ස්ථාපනයට පිටපත් නොවේ.'))
+            self.primary.setText(self.t('Install NOVA OS', 'ස්ථාපනය කරන්න'))
+        else:
+            self.message.setText(self.t(
+                'Connect to a network and check for updates. Use your separate administrator '
+                'account to approve changes. You can reopen NOVA Welcome from the application menu.',
+                'ජාලයකට සම්බන්ධ වී යාවත්කාලීන බලන්න. වෙනස්කම් අනුමත කිරීමට පරිපාලක ගිණුම භාවිත කරන්න. '
+                'යෙදුම් මෙනුවෙන් මෙම කවුළුව නැවත විවෘත කළ හැක.'))
+            self.primary.setText(self.t('Check for updates', 'යාවත්කාලීන බලන්න'))
+        for button, (_, en, si, _) in zip(self.buttons, self.actions):
+            button.setText('  ' + self.t(en, si))
+        self.show_again.setText(self.t('Show at sign-in', 'පිවිසෙන විට පෙන්වන්න'))
+        self.close_button.setText(self.t('Close', 'වසන්න'))
+        self.refresh()
+
+    def refresh(self):
+        bus = QDBusConnection.sessionBus()
+        ready = bus.isConnected() and QDBusInterface(
+            'org.kde.plasmashell', '/PlasmaShell', 'org.kde.PlasmaShell', bus).isValid()
+        session = 'KDE Plasma' if ready else self.t('Starting desktop…', 'ආරම්භ වෙමින්…')
+        free = shutil.disk_usage(str(Path.home())).free / 1024 ** 3
+        unit = self.t('GiB available', 'GiB ඉතිරියි')
+        self.status.setText(f'{session}   •   Ubuntu 24.04 LTS   •   {free:.1f} {unit}')
+
+    def start_primary(self):
+        if self.live:
+            self.launch(['konsole', '--separate', '--fullscreen', '-e', 'sudo', INSTALL])
+        else:
+            self.launch(['plasma-discover', '--mode', 'update'])
+
+    def launch(self, command):
+        if not QProcess.startDetached(command[0], command[1:]):
+            QMessageBox.warning(self, 'NOVA', self.t('Unable to open ', 'විවෘත කළ නොහැක ') + command[0])
+
+    def closeEvent(self, event):
+        self.settings.setValue('show', self.show_again.isChecked())
+        self.settings.sync()
+        super().closeEvent(event)
+
+
+def main():
+    cmdline = Path('/proc/cmdline').read_text().split()
+    auto = '--autostart' in sys.argv
+    if auto and 'nova.install=1' in cmdline:
+        return 0
+    settings = QSettings('NOVA', 'Welcome')
+    if auto and not settings.value('show', True, type=bool):
+        return 0
+    app = QApplication(sys.argv)
+    if '--self-test' in sys.argv:
+        for live in (False, True):
+            window = Welcome(live, settings)
+            assert not window.findChild(Banner).art.isNull()
+            assert len(window.buttons) == 6
+            assert all(shutil.which(item[3][0]) for item in window.actions)
+            window.show()
+            app.processEvents()
+            window.translate()
+            assert not window.grab().isNull()
+            window.close()
+        return 0
+    if auto and not settings.value('wallpaperSet', False, type=bool):
+        utility = shutil.which('plasma-apply-wallpaperimage')
+        if utility and QProcess.startDetached(utility, [WALLPAPER]):
+            settings.setValue('wallpaperSet', True)
+    window = Welcome(Path(INSTALL).is_file(), settings)
+    window.show()
+    return app.exec_()
+
+
+if __name__ == '__main__':
+    sys.exit(main())
