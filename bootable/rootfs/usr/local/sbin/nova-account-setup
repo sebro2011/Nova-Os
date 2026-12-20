@@ -6,6 +6,7 @@ file. Apply to the mounted target via argv-safe chroot commands, never the live
 machine's account database. No default credentials or root-password login.
 """
 import getpass
+import grp
 import json
 import os
 from pathlib import Path
@@ -79,8 +80,12 @@ def collect():
             try:
                 pwd.getpwnam(name)
             except KeyError:
-                break
-            raise ValueError('That account already exists. Choose another name.')
+                try:
+                    grp.getgrnam(name)
+                except KeyError:
+                    if not (Path('/home') / name).exists():
+                        break
+            raise ValueError('That username, group or home is already in use.')
         except ValueError as error:
             print(str(error), file=sys.stderr)
     return {'admin': name, 'dailyHash': password_hash('Daily nova login passphrase: '),

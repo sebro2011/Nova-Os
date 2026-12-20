@@ -110,6 +110,12 @@ assert 'set default=0' in builder and 'set default=nova-live' in builder
 assert 'grub-install --target=x86_64-efi' in install_script
 assert 'grub-install --target=i386-pc' in install_script
 assert '--exclude=/etc/resolv.conf' not in install_script
+assert 'findmnt -rn -M "$candidate" -t squashfs' in install_script
+assert '"$SOURCE/" "$TARGET/"' in install_script
+assert 'chroot "$TARGET" update-grub' in install_script
+assert 'chroot "$TARGET" grub-script-check' in install_script
+assert 'zz-nova-grub' in install_script
+assert 'trap cleanup EXIT' in install_script
 policies = json.loads((root / 'bootable/rootfs/usr/lib/firefox/distribution/policies.json').read_text())
 assert policies['policies']['DisableAppUpdate'] is True
 assert policies['policies']['SkipTermsOfUse'] is True

@@ -55,6 +55,19 @@ done
 EFI=0
 if [[ -d /sys/firmware/efi ]]; then EFI=1; fi
 
+# Require the original read-only image. The running overlay may contain
+# browser sessions, Wi-Fi secrets, user edits and mounted removable media.
+SOURCE=
+for candidate in /run/live/rootfs/filesystem.squashfs /lib/live/mount/rootfs/filesystem.squashfs; do
+	if findmnt -rn -M "$candidate" -t squashfs >/dev/null && [[ -f "$candidate/etc/os-release" ]]; then
+		SOURCE=$(realpath -e "$candidate")
+		break
+	fi
+done
+[[ -n "$SOURCE" ]] || fatal "Cannot find the original NOVA live filesystem. Boot from the NOVA live ISO."
+for program in update-grub update-initramfs grub-script-check; do
+	[[ -x "$SOURCE/usr/sbin/$program" || -x "$SOURCE/usr/bin/$program" ]] || fatal "missing target program: $program"
+done
 serial_note "installer started (EFI=$EFI)"
 if ! whiptail --title "NOVA OS Installer" --yesno "Welcome to the NOVA OS installer.\n\nThis will install NOVA OS on a disk of your choice and ERASE everything on it. Your existing OS will be destroyed.\n\nContinue?" 14 70; then
 	echo "aborted by user at welcome screen"
@@ -96,7 +109,19 @@ serial_note "selected disk erase confirmed"
 # passphrases never enter shell variables/files/argv or the install log.
 ACCOUNT_CONFIG=$(mktemp /run/nova-install-accounts.XXXXXX)
 chmod 600 "$ACCOUNT_CONFIG"
-trap 'rm -f -- "$ACCOUNT_CONFIG"' EXIT
+TARGET=
+mounted=0
+cleanup() {
+	local code=$?
+	rm -f -- "$ACCOUNT_CONFIG"
+	if [[ $mounted == 1 ]]; then
+		umount -R "$TARGET" || echo "Could not unmount $TARGET. Reboot before retrying." >&2
+	fi
+	if [[ -n $TARGET ]]; then rmdir "$TARGET" 2>/dev/null || true; fi
+	return "$code"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 /usr/local/sbin/nova-account-setup --collect > "$ACCOUNT_CONFIG" || fatal "account setup cancelled; disk was not erased"
 
 CONFIRM=$(whiptail --title "NOVA OS Installer" --inputbox "Final check. Type ERASE (all caps) to wipe $DISK and install NOVA OS." 12 70 "" 3>&1 1>&2 2>&3) || { echo "aborted at final confirmation"; exit 0; }
@@ -147,9 +172,9 @@ fi
 mkfs.ext4 -F -L NOVA_ROOT "$ROOT_PART"
 
 # ----------------------------------------------------------------- mount
-TARGET=/target
-mkdir -p "$TARGET"
+TARGET=$(mktemp -d /run/nova-target.XXXXXX)
 mount "$ROOT_PART" "$TARGET"
+mounted=1
 if [[ $EFI -eq 1 ]]; then
 	mkdir -p "$TARGET/boot/efi"
 	mount "$EFI_PART" "$TARGET/boot/efi"
@@ -157,15 +182,26 @@ fi
 
 # ------------------------------------------------------------ copy system
 echo "installer: copying live system to $ROOT_PART (this takes a few minutes)"
-rsync -aAXHS --info=progress2 \
-	--exclude=/proc --exclude=/sys --exclude=/dev --exclude=/tmp --exclude=/run \
-	--exclude=/mnt --exclude=/target --exclude=/live \
-	--exclude=/home/nova/.cache --exclude=/home/nova/.local/share/kscreen \
-	--exclude=/var/log/nova-install.log \
-	/ "$TARGET"/
-
-mkdir -p "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/tmp" "$TARGET/run" "$TARGET/mnt"
+rsync -aAXHSx --numeric-ids --info=progress2 \
+	--exclude=/etc/sudoers.d/nova-install \
+	--exclude=/etc/sddm.conf.d/10-nova-live-autologin.conf \
+	--exclude=/etc/xdg/autostart/nova-live-installer.desktop \
+	--exclude=/usr/share/applications/nova-install.desktop \
+	--exclude=/usr/local/sbin/nova-install \
+	--exclude=/usr/local/sbin/nova-disks \
+	--exclude=/usr/local/sbin/nova-account-setup \
+	--exclude=/usr/local/sbin/nova-live-installer-launcher \
+	"$SOURCE/" "$TARGET/"
+mkdir -p "$TARGET"/{proc,sys,dev,tmp,run,mnt}
 chmod 1777 "$TARGET/tmp"
+
+# Bind only the filesystems needed for account setup, initramfs and GRUB.
+# Plain /dev bind excludes nested mounts. Never propagate target unmounts.
+mount --bind /dev "$TARGET/dev"
+mount --make-private "$TARGET/dev"
+mount -t proc proc "$TARGET/proc"
+mount -t sysfs sysfs "$TARGET/sys"
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$TARGET/run"
 
 # ------------------------------------------------------------------ fstab
 ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART")
@@ -178,6 +214,26 @@ ROOT_UUID=$(blkid -s UUID -o value "$ROOT_PART")
 } > "$TARGET/etc/fstab"
 
 printf 'nova-os\n' > "$TARGET/etc/hostname"
+# Leave adequate space for upgrades on smaller targets.
+if (( $(df -B1 --output=avail "$TARGET" | tail -n1) > 6 * 1024**3 )); then
+	install -m 0600 /dev/null "$TARGET/swapfile"
+	dd if=/dev/zero of="$TARGET/swapfile" bs=1M count=2048 status=none
+	mkswap "$TARGET/swapfile"
+	printf '/swapfile none swap sw 0 0\n' >> "$TARGET/etc/fstab"
+fi
+
+# Enable periodic package checks and unattended security fixes on disk only.
+cat > "$TARGET/etc/apt/apt.conf.d/20auto-upgrades" <<'UPDATES'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+UPDATES
+# The derivative ID differs from the origin of Ubuntu's signed packages.
+cat > "$TARGET/etc/apt/apt.conf.d/52nova-security" <<'SECURITY'
+Unattended-Upgrade::Allowed-Origins {
+    "Ubuntu:noble-security";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+SECURITY
 
 # Configure only the copied target. Failure stops before any success claim.
 echo "installer: configuring daily login and separate administrator"
@@ -185,35 +241,57 @@ echo "installer: configuring daily login and separate administrator"
 rm -f -- "$ACCOUNT_CONFIG"
 
 # -------------------------------------------------------------- bootloader
-KERNEL=$(basename "$(ls "$TARGET"/boot/vmlinuz-* | sort -V | tail -n 1)")
-INITRD=$(basename "$(ls "$TARGET"/boot/initrd.img-* | sort -V | tail -n 1)")
-echo "installer: kernel $KERNEL"
-
-mkdir -p "$TARGET/boot/grub"
-cat > "$TARGET/boot/grub/grub.cfg" <<EOF
-set default=0
-set timeout=5
-
-menuentry "NOVA OS" {
-	search --no-floppy --fs-uuid --set=root $ROOT_UUID
-	linux /boot/$KERNEL root=UUID=$ROOT_UUID ro quiet splash
-	initrd /boot/$INITRD
-}
-
+# Use Ubuntu's kernel hooks and a generated menu so updates pick up new
+# kernels and leave the previous kernel available under Advanced options.
+echo "installer: configuring kernel updates and recovery"
+mkdir -p "$TARGET/boot/grub" "$TARGET/etc/default/grub.d"
+touch "$TARGET/etc/default/grub"
+cat > "$TARGET/etc/default/grub.d/99-nova.cfg" <<'GRUB'
+GRUB_DISTRIBUTOR='NOVA OS'
+GRUB_TIMEOUT_STYLE=menu
+GRUB_TIMEOUT=5
+GRUB_CMDLINE_LINUX_DEFAULT='quiet splash'
+GRUB_DISABLE_OS_PROBER=true
+GRUB_DISABLE_RECOVERY=false
+GRUB
+for dir in postinst.d postrm.d; do
+	hooks="$TARGET/etc/kernel/$dir"
+	mkdir -p "$hooks"
+	if [[ ! -x "$hooks/zz-update-grub" ]]; then
+		printf '#!/bin/sh\nexec /usr/sbin/update-grub\n' > "$hooks/zz-nova-grub"
+		chmod 0755 "$hooks/zz-nova-grub"
+	fi
+done
+# Keep a safe-graphics entry and resolve its kernel on every update.
+cat > "$TARGET/etc/grub.d/42_nova_safe" <<'SAFE'
+#!/bin/sh
+set -eu
+uuid=$(grub-probe --target=fs_uuid /)
+kernel=$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' -printf '%f\n' | sort -V | tail -n1)
+[ -n "$kernel" ] || exit 0
+initrd=initrd.img-${kernel#vmlinuz-}
+[ -f "/boot/$initrd" ] || exit 0
+cat <<ENTRY
 menuentry "NOVA OS (safe graphics)" {
-	search --no-floppy --fs-uuid --set=root $ROOT_UUID
-	linux /boot/$KERNEL root=UUID=$ROOT_UUID ro quiet nomodeset xforcevesa
-	initrd /boot/$INITRD
+    search --no-floppy --fs-uuid --set=root $uuid
+    linux /boot/$kernel root=UUID=$uuid ro nomodeset
+    initrd /boot/$initrd
 }
-EOF
-
+ENTRY
+SAFE
+chmod 0755 "$TARGET/etc/grub.d/42_nova_safe"
+chroot "$TARGET" update-initramfs -u -k all
 if [[ $EFI -eq 1 ]]; then
-	grub-install --target=x86_64-efi --efi-directory="$TARGET/boot/efi" \
-		--boot-directory="$TARGET/boot" --bootloader-id=NOVA \
-		--removable --no-floppy
-	else
-	grub-install --target=i386-pc --boot-directory="$TARGET/boot" "$DISK"
+	chroot "$TARGET" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+		--bootloader-id=NOVA --removable --no-nvram --no-floppy
+else
+	chroot "$TARGET" grub-install --target=i386-pc "$DISK"
 fi
+chroot "$TARGET" update-grub
+chroot "$TARGET" grub-script-check /boot/grub/grub.cfg
+grep -Fq "root=UUID=$ROOT_UUID" "$TARGET/boot/grub/grub.cfg" || fatal "Boot menu does not reference the installed system"
+grep -Eq '^[[:space:]]+initrd[[:space:]]+.*/initrd.img-' "$TARGET/boot/grub/grub.cfg" || fatal "Missing initial ramdisk in boot menu"
+chroot "$TARGET" visudo -cf /etc/sudoers
 
 # The installed system must not keep the live-installer escape hatch.
 rm -f "$TARGET/etc/sudoers.d/nova-install"
@@ -221,6 +299,7 @@ rm -f "$TARGET/etc/sudoers.d/nova-install"
 # ------------------------------------------------------------------ finish
 sync
 umount -R "$TARGET"
+mounted=0
 echo "installer: done"
 
 serial_note "installer completion dialog displayed"
