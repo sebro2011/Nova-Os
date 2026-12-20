@@ -131,8 +131,8 @@ apt-get $APT_OPTS update --error-on=any
 # Dolphin, Konsole, Kate, office/PDF tools, and Ubuntu's maintained kernel.
 apt-get $APT_OPTS install -y --no-install-recommends \
 	linux-generic linux-firmware live-boot live-boot-initramfs-tools initramfs-tools \
-	systemd-sysv systemd-resolved apparmor dbus dbus-x11 libpam-systemd policykit-1 \
-	xserver-xorg xserver-xorg-input-libinput sddm sddm-theme-breeze plasma-desktop plasma-workspace kwin-x11 \
+	systemd-sysv systemd-resolved systemd-timesyncd apparmor dbus dbus-user-session dbus-x11 libpam-systemd policykit-1 \
+	xserver-xorg xserver-xorg-video-all xserver-xorg-input-libinput sddm sddm-theme-breeze plasma-desktop plasma-workspace kwin-x11 \
 	breeze plasma-integration polkit-kde-agent-1 powerdevil kscreen bluedevil \
 	kde-cli-tools kio-extras libpam-kwallet5 kwalletmanager xdg-user-dirs \
 	udisks2 upower ntfs-3g exfatprogs usbutils pciutils \
@@ -141,7 +141,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	packagekit packagekit-tools unattended-upgrades fwupd \
 	plasma-discover-backend-flatpak gwenview vlc unzip zip p7zip-full \
 	cups cups-filters system-config-printer simple-scan \
-	locales tzdata python3-pyqt5 librsvg2-bin procps \
+	locales tzdata python3-pyqt5 librsvg2-bin procps zstd nano less bash-completion \
 	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
 	libreoffice-writer libreoffice-calc libreoffice-impress \
 	flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-kde \
@@ -183,7 +183,13 @@ locale-gen en_US.UTF-8 si_LK.UTF-8
 update-locale LANG=en_US.UTF-8
 # Use the desktop's NetworkManager for Ethernet and Wi-Fi. Do not inherit
 # the build host's network configuration or run a second DHCP client.
-install -d /etc/NetworkManager/conf.d
+install -d /etc/NetworkManager/conf.d /etc/netplan
+cat > /etc/netplan/01-nova.yaml <<'NETPLAN'
+network:
+  version: 2
+  renderer: NetworkManager
+NETPLAN
+chmod 0600 /etc/netplan/01-nova.yaml
 cat > /etc/NetworkManager/conf.d/20-nova.conf <<'NM'
 [main]
 dns=systemd-resolved
@@ -237,7 +243,7 @@ install -d -m 0755 /var/lib/sddm
 printf '[Last]\nUser=nova\nSession=/usr/share/xsessions/plasma.desktop\n' > /var/lib/sddm/state.conf
 chown sddm:sddm /var/lib/sddm/state.conf
 systemctl set-default graphical.target
-systemctl enable sddm.service NetworkManager.service systemd-resolved.service bluetooth.service cups.socket
+systemctl enable sddm.service NetworkManager.service systemd-resolved.service systemd-timesyncd.service bluetooth.service cups.socket
 # Ubuntu's sddm unit can be static. Set the display manager explicitly.
 test -f /lib/systemd/system/sddm.service
 ln -sfn /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
@@ -246,6 +252,8 @@ printf '[General]\nbackground=%s\n' "$wallpaper" > /usr/share/sddm/themes/breeze
 test -x /usr/bin/plasma-discover
 test -x /usr/bin/nmcli
 test -x /usr/bin/wpctl
+test -f /usr/lib/systemd/user/dbus.socket
+test -x /usr/bin/udisksctl
 
 # Fail the image build if a real Plasma desktop/login or its core PC apps are
 # missing. The browser is an ordinary application, never the desktop shell.
@@ -311,7 +319,7 @@ trap - EXIT
 echo "STAGE: mksquashfs"
 log "Assembling the live filesystem (squashfs)"
 # Keep /boot in the rootfs too: the disk installer copies its kernel/initrd from there.
-mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp zstd -Xcompression-level 15 -b 1M -noappend -no-progress
+mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp zstd -Xcompression-level 7 -b 1M -noappend -no-progress
 
 KERNEL=$(basename "$(ls "${ROOTFS}"/boot/vmlinuz-* | sort -V | tail -n 1)")
 INITRD=$(basename "$(ls "${ROOTFS}"/boot/initrd.img-* | sort -V | tail -n 1)")

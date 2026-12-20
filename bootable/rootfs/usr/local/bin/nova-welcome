@@ -6,7 +6,7 @@ import sys
 
 from PyQt5.QtCore import QProcess, QSettings, QSize, Qt, QTimer
 from PyQt5.QtDBus import QDBusConnection, QDBusInterface
-from PyQt5.QtGui import QIcon, QPainter, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPixmap
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
                              QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
@@ -44,6 +44,11 @@ class Banner(QWidget):
             source.setTop((source.height() - height) // 2)
             source.setHeight(height)
             painter.drawPixmap(self.rect(), self.art, source)
+            shade = QLinearGradient(0, 0, self.width() * .72, 0)
+            shade.setColorAt(0, QColor(7, 12, 33, 240))
+            shade.setColorAt(.6, QColor(7, 12, 33, 154))
+            shade.setColorAt(1, QColor(7, 12, 33, 0))
+            painter.fillRect(self.rect(), shade)
 
 
 class Welcome(QWidget):

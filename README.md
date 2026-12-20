@@ -1,23 +1,39 @@
 # NOVA OS
 
-NOVA OS is an experimental, Ubuntu 24.04 LTS-based PC operating system for x86-64 computers. It boots into a conventional **KDE Plasma desktop**, not a browser-based desktop or kiosk.
+NOVA OS is an experimental Ubuntu 24.04 LTS system for x86-64 PCs. It boots into KDE Plasma. Try the desktop from a live ISO before you decide whether to install it.
+
+[සිංහලෙන් ආරම්භ කරන්න](docs/quick-start-si.md) · [Build instructions](bootable/README.md) · [VM checks](docs/iso-boot-testing.md)
 
 ## Desktop and included software
 
 - Ubuntu-maintained `linux-generic` kernel and standard Ubuntu package tools (`apt`/`dpkg`)
-- KDE Plasma desktop with SDDM graphical sign-in
+- KDE Plasma desktop with SDDM graphical sign-in and the NOVA Horizon wallpaper
+- NOVA Welcome with an English / සිංහල switch, a live installer shortcut and installed system updates
 - Dolphin file manager, Konsole terminal, Kate editor, System Settings, and Discover software/update center
 - Firefox, LibreOffice Writer/Calc/Impress, Okular PDF viewer, Ark archive manager, Spectacle screenshots, and KCalc
-- NetworkManager for wired and wireless networking; PipeWire audio
+- NetworkManager, PipeWire, Bluetooth controls, printing, scanning and removable drive support
+- Gwenview for photos, VLC for media playback and Discover for software updates
 - A live USB environment and a guided disk installer with BIOS and UEFI bootloader support
 
-The live session signs in automatically as a temporary user. The installed system requires a password at the KDE login screen. Installation **erases the selected disk** after explicit confirmations; back up important files first.
+The live session signs in automatically. On an installed system, sign in to KDE as `nova` with the passphrase you created. Use your separate administrator account for maintenance. **Installation erases the entire selected disk.** Back up important files, disconnect other drives and confirm the displayed disk model and size.
 
 ## Readiness
 
-This is an experimental PC OS, not yet certified for daily use or for every hardware model. A fresh KDE Plasma image must pass the automated build, BIOS/UEFI boot, and disposable-disk installation checks before a release. Those VM tests do not replace physical-hardware, graphics, Wi-Fi, suspend/resume, Secure Boot, or recovery testing.
+Daily-use and hardware certification are pending. A fresh KDE Plasma image must pass the automated build, BIOS/UEFI boot, and disposable-disk installation checks before a release. Those VM tests do not replace physical-hardware, graphics, Wi-Fi, suspend/resume, Secure Boot, or recovery testing.
 
 See [the readiness checklist](docs/daily-use-readiness.md) and [ISO test scope](docs/iso-boot-testing.md).
+
+## Get a test image
+
+Open [NOVA PC candidate runs](https://github.com/sebro2011/Nova-Os/actions/workflows/pc-candidate.yml). Check the commit and the result of **each** VM job. The image job uploads `nova-pc-candidate` for testing before those jobs finish. Its presence alone does not indicate a passing build.
+
+Sign in to GitHub to download the artifact. Extract it and run the following command in the extracted directory on Linux.
+
+```bash
+sha256sum -c nova-os-live.iso.sha256
+```
+
+A matching checksum checks for accidental corruption. Verify the source repository and commit separately. Artifacts expire after seven days. You can also build from the source code below.
 
 ## Build an ISO
 
@@ -34,7 +50,9 @@ The output is `out/nova-os-live.iso` with checksum and installed-package manifes
 
 ## Try the live image
 
-Boot the ISO in a disposable VM first. The regular GRUB menu offers **NOVA OS Live** and **NOVA OS — Install to disk**. The installer requires two disk-erasure confirmations and collects a daily login passphrase plus a separate administrator account before modifying the disk.
+Boot the ISO in a disposable VM first. The regular GRUB menu offers **NOVA OS Live** and **NOVA OS — Install to disk**. You can also open **Install NOVA OS** from NOVA Welcome or the application launcher. The installer requires two disk-erasure confirmations and collects two passphrases before modifying the disk.
+
+The installation copies the original system from the live medium. Save any documents created in the live session elsewhere. The installer does not migrate your files, passwords or network settings. Reconnect to your network after sign-in, then open **Check for updates**. To reopen the welcome window, search for **NOVA Welcome** in the application menu.
 
 **Never select a disk containing data you need.** VM acceptance is not a guarantee that every real PC's graphics, Wi-Fi, audio, or firmware will work.
 

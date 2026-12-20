@@ -49,6 +49,7 @@ jobs:
           sha256sum -c nova-os-live.iso.sha256
           digest=$(cut -d ' ' -f1 nova-os-live.iso.sha256)
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Image SHA-256  `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
           printf '{"source_commit":"%s","iso_sha256":"%s","run_id":"%s","installer_test_default":false}\n' \
             "$GITHUB_SHA" "$digest" "$GITHUB_RUN_ID" > image-source.json
           xorriso -indev nova-os-live.iso -report_el_torito plain > boot-catalog.txt
@@ -102,7 +103,16 @@ jobs:
           DIGEST: ${{ needs.image.outputs.sha256 }}
         run: |
           python3 tools/install-test-iso.py --iso out/nova-os-live.iso --sha256 "$DIGEST" \
-            --firmware "$FIRMWARE" --output evidence
+            --firmware "$FIRMWARE" --serial-dialogs --output evidence --timeout 720
+      - name: Show the last VM checkpoints
+        if: failure()
+        run: |
+          for log in evidence/result.json evidence/serial.log evidence/ocr.log; do
+            if [ -f "$log" ]; then
+              printf '\n--- %s ---\n' "$log"
+              tail -c 3000 "$log"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

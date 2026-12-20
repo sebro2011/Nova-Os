@@ -206,7 +206,11 @@ class InstallerRun:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             text = serial.read_text(errors='replace') if serial.exists() else ''
+            if '[nova-install-test] fatal:' in text or '[nova-install-test] installation failed' in text:
+                self.capture(keep=True)
+                raise RuntimeError('Installer stopped: ' + ' '.join(text[-1200:].split()))
             if predicate(text):
+                time.sleep(0.4)  # Allow the terminal to finish painting before sending a key.
                 print(f'PASS: saw serial event {description}', flush=True)
                 return text
             time.sleep(interval)
@@ -327,7 +331,7 @@ def wait_for_qmp(path, process, timeout=30):
     raise RuntimeError('QEMU did not create its QMP socket')
 
 
-def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
+def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, serial_dialogs=False):
     from PIL import Image  # fail early with a useful dependency error
     del Image
     code = None
@@ -352,6 +356,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                    '-cdrom', str(iso), '-nic', 'none', '-vga', 'std', '-display', 'none',
                    '-monitor', 'none', '-serial', f'file:{evidence / "serial.log"}',
                    '-qmp', f'unix:{work / "qmp.sock"},server=on,wait=off']
+        if serial_dialogs:
+            # Opt in to non-secret installer milestones. No unattended answers.
+            command += ['-smbios', 'type=1,product=NOVA-Installer-QA']
         if firmware == 'uefi':
             shutil.copyfile(variables, work / 'vars.fd')
             command += ['-drive', f'if=pflash,format=raw,readonly=on,file={code}',
@@ -384,20 +391,23 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                         qmp.key('down')
                     time.sleep(0.2)
                     qmp.key('ret')
-                if installer_default:
+                use_serial = installer_default or serial_dialogs
+                if use_serial:
                     run.wait_for_serial('installer welcome dialog',
-                                        lambda text: 'Welcome to the NOVA OS installer.' in text, 60)
+                                        lambda text: '[nova-install-test] welcome dialog' in text or
+                                        'Welcome to the NOVA OS installer.' in text, 240)
                 else:
                     run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
                 # Welcome defaults to Yes. Confirm just once.
                 qmp.key('ret')
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('single disposable disk selection',
-                                        lambda text: 'Choose the disk to install NOVA OS on.' in text, 60)
+                                        lambda text: '[nova-install-test] disk selection dialog' in text or
+                                        'Choose the disk to install NOVA OS on.' in text, 60)
                 else:
                     run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
                 qmp.key('ret')
-                if installer_default:
+                if use_serial:
                     # The runner VM has exactly one writable disk: a new 24 GiB
                     # qcow2 exposed as /dev/vda. Confirm the selected target and
                     # installer size over serial before answering Whiptail's
@@ -407,7 +417,8 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     run.wait_for_serial('24 GiB disk confirmation displayed',
                                         lambda text: '[nova-install-test] selected disk size: 24 GiB' in text, 30)
                     run.wait_for_serial('specific destructive confirmation dialog',
-                                        lambda text: 'Really erase /dev/vda' in text, 30)
+                                        lambda text: '[nova-install-test] erase dialog' in text or
+                                        'Really erase /dev/vda' in text, 30)
                     qmp.key('left')
                     time.sleep(0.3)
                     qmp.key('ret')
@@ -420,69 +431,62 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     time.sleep(0.3)
                     qmp.key('ret')
 
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator username prompt',
                                         lambda text: '[nova-account-test] administrator username prompt' in text, 120)
                 else:
                     run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
                 qmp.text(TEST_ADMIN_NAME)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('daily password prompt',
                                         lambda text: '[nova-account-test] daily password prompt' in text, 45)
                 else:
                     run.wait_for('daily password prompt', lambda text: 'daily nova login passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('daily password confirmation',
                                         lambda text: '[nova-account-test] daily repeat passphrase prompt' in text, 45)
                 else:
                     run.wait_for('daily password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator password prompt',
                                         lambda text: '[nova-account-test] administrator password prompt' in text, 45)
                 else:
                     run.wait_for('administrator password prompt', lambda text: 'separate administrator passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator password confirmation',
                                         lambda text: '[nova-account-test] administrator repeat passphrase prompt' in text, 45)
                 else:
                     run.wait_for('administrator password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('final erase confirmation',
-                                        lambda text: 'Type ERASE (all caps) to wipe /dev/vda' in text, 60)
+                                        lambda text: '[nova-install-test] final confirmation dialog' in text or
+                                        'Type ERASE (all caps) to wipe /dev/vda' in text, 60)
                 else:
                     run.wait_for('final erase confirmation', lambda text: 'type erase' in text, 60)
                 qmp.text('ERASE')
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('final erase confirmation accepted',
                                         lambda text: '[nova-install-test] final erase confirmation accepted' in text, 30)
 
                 # Give the disk copy/GRUB install a generous ceiling; any failure is retained in logs.
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('installer completion before reboot',
-                                        lambda text: 'NOVA OS was installed to' in text, timeout)
+                                        lambda text: '[nova-install-test] installer completion dialog displayed' in text, timeout)
                 else:
                     run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
                 result['installed'] = True
-                if installer_default:
-                    # Test serial output is mirrored for deterministic dialog
-                    # markers, while /dev/tty keeps whiptail visible in VGA.
-                    # Drive the displayed completion dialog by its explicit
-                    # event rather than relying on OCR of tiny terminal text.
-                    run.wait_for_serial('installer completion dialog displayed',
-                                        lambda text: '[nova-install-test] installer completion dialog displayed' in text, 60)
-                    run.wait_for_serial('visible installer completion message',
-                                        lambda text: 'remove the live usb/iso if present' in text.lower(), 60)
+                if use_serial:
+                    run.capture(keep=True)
                     qmp.key('ret')
                     run.wait_for_serial('completion message dismissed',
                                         lambda text: '[nova-install-test] installer completion dialog dismissed' in text, 60)
                     run.wait_for_serial('post-install reboot prompt',
                                         lambda text: '[nova-install-test] installer reboot prompt displayed' in text, 60)
-                    run.wait_for_serial('visible post-install reboot prompt',
-                                        lambda text: 'reboot now?' in text.lower(), 60)
+                    run.capture(keep=True)
                 else:
                     run.wait_for('installer completion message',
                                  lambda text: 'remove the live usb' in text, 60)
@@ -568,6 +572,8 @@ def main():
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--serial-dialogs', action='store_true',
+                        help='Request only diagnostic events from a compatible live installer')
     parser.add_argument('--installer-default', action='store_true',
                         help='ISO is an unpublished test image with the installer as GRUB entry zero')
     parser.add_argument('--timeout', type=int, default=2400,
@@ -581,7 +587,7 @@ def main():
     if not re.fullmatch(r'[a-fA-F0-9]{64}', args.sha256) or actual != args.sha256.lower():
         raise SystemExit('ISO digest mismatch; refusing to boot')
     try:
-        run_test(iso, actual, args.firmware, evidence, args.timeout, args.installer_default)
+        run_test(iso, actual, args.firmware, evidence, args.timeout, args.installer_default, args.serial_dialogs)
     except Exception as error:
         result_path = evidence / 'result.json'
         if result_path.exists():

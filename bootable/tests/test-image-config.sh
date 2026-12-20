@@ -41,7 +41,8 @@ assert '!inputs.test_install_after_build' in workflow, 'installer-only test ISOs
 assert "needs.boot-built-iso.result == 'success'" in workflow, 'release upload requires a passing optical boot test'
 for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
                 'dolphin', 'konsole', 'kate', 'systemsettings', 'plasma-discover',
-                'libreoffice-writer', 'okular', 'firefox', 'network-manager'):
+                'libreoffice-writer', 'okular', 'firefox', 'network-manager', 'dbus-user-session',
+                'wireplumber', 'wpasupplicant', 'polkit-kde-agent-1', 'python3-pyqt5', 'udisks2'):
     assert package in chroot, f'missing PC package: {package}'
 for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova', 'dist/index.html'):
     assert legacy not in builder, f'legacy web-shell build reference remains: {legacy}'
@@ -89,7 +90,9 @@ account_setup = (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').rea
 assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
 assert 'disk selected: ${DISK:-empty}' in install_script
 assert 'selected disk erase confirmed' in install_script and 'final erase confirmation accepted' in install_script
-assert 'tee "$LOG" /dev/tty /dev/ttyS0' in install_script
+assert 'tee "$LOG" >/dev/tty' in install_script
+assert 'tee "$LOG" /dev/tty /dev/ttyS0' not in install_script
+assert 'NOVA-Installer-QA' in install_script and 'NOVA-Installer-QA' in account_setup
 assert 'serial_note "installer completion dialog displayed"' in install_script
 assert 'serial_note "installer completion dialog dismissed"' in install_script
 assert 'serial_note "installer reboot prompt displayed"' in install_script
