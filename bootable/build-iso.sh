@@ -60,7 +60,7 @@ log "debootstrap ${UBUNTU_SUITE} (${ARCH}) from ${UBUNTU_MIRROR} — this downlo
 debootstrap --arch="${ARCH}" --variant=minbase --components=main,restricted,universe,multiverse \
     --keyring="${UBUNTU_KEYRING}" --include=ca-certificates,ubuntu-keyring "${UBUNTU_SUITE}" "${ROOTFS}" "${UBUNTU_MIRROR}"
 
-# Enable Ubuntu updates/security explicitly; debootstrap only configures the base pocket.
+# Enable Ubuntu updates and security explicitly. Debootstrap only configures the base pocket.
 rm -f "${ROOTFS}/etc/apt/sources.list.d/ubuntu.sources"
 nova_ubuntu_sources > "${ROOTFS}/etc/apt/sources.list"
 
@@ -111,6 +111,8 @@ test -f "${ROOTFS}/etc/sudoers.d/nova-install"
 chown root:root "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0440 "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
+chmod 0755 "${ROOTFS}"/usr/local/sbin/{nova-install,nova-account-setup,nova-disks}
+chmod 0755 "${ROOTFS}/usr/local/bin/nova-welcome"
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -118,27 +120,36 @@ chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
 cat > "${ROOTFS}/usr/local/sbin/nova-chroot-setup.sh" <<'CHROOT'
 #!/bin/bash
 set -euo pipefail
+trap 'echo "NOVA rootfs setup failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive
 # DEBIAN_FRONTEND does not suppress dpkg conffile prompts. These options
 # keep package installation noninteractive in the image-building chroot.
 APT_OPTS="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 cp -L /etc/resolv.conf /tmp/nova-build-resolv.conf
-apt-get $APT_OPTS update
+apt-get $APT_OPTS update --error-on=any
 # Full PC desktop: KDE Plasma, a normal display-manager login, Discover,
 # Dolphin, Konsole, Kate, office/PDF tools, and Ubuntu's maintained kernel.
 apt-get $APT_OPTS install -y --no-install-recommends \
-	linux-generic linux-firmware live-boot live-config initramfs-tools \
-	systemd-sysv systemd-resolved apparmor dbus dbus-x11 policykit-1 \
-	xserver-xorg sddm plasma-desktop plasma-workspace kwin-x11 \
+	linux-generic linux-firmware live-boot live-boot-initramfs-tools initramfs-tools \
+	systemd-sysv systemd-resolved systemd-timesyncd apparmor dbus dbus-user-session dbus-x11 libpam-systemd policykit-1 \
+	xserver-xorg xserver-xorg-video-all xserver-xorg-input-libinput sddm sddm-theme-breeze plasma-desktop plasma-workspace kwin-x11 \
+	breeze plasma-integration polkit-kde-agent-1 powerdevil kscreen bluedevil \
+	kde-cli-tools kio-extras libpam-kwallet5 kwalletmanager xdg-user-dirs \
+	udisks2 upower ntfs-3g exfatprogs usbutils pciutils \
+	libgl1-mesa-dri mesa-vulkan-drivers mesa-utils \
 	plasma-nm plasma-pa plasma-discover \
-	packagekit packagekit-tools \
+	packagekit packagekit-tools unattended-upgrades fwupd \
+	plasma-discover-backend-flatpak gwenview vlc unzip zip p7zip-full \
+	cups cups-filters system-config-printer simple-scan \
+	locales tzdata python3-pyqt5 librsvg2-bin procps zstd nano less bash-completion \
 	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
 	libreoffice-writer libreoffice-calc libreoffice-impress \
 	flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-kde \
-	fonts-dejavu-core fonts-liberation \
+	fonts-dejavu-core fonts-liberation fonts-noto-core fonts-noto-color-emoji \
 	curl ca-certificates gnupg \
-	network-manager bluez pipewire-audio wireplumber \
-	sudo rsync parted dosfstools whiptail xdotool python3 openssl \
+	network-manager bluez pipewire-audio wireplumber libspa-0.2-bluetooth \
+	alsa-utils pulseaudio-utils wpasupplicant wireless-regdb rfkill \
+	sudo rsync parted dosfstools e2fsprogs util-linux udev whiptail xdotool python3 openssl \
 	grub2-common grub-efi-amd64-bin grub-pc-bin efibootmgr
 
 # systemd-resolved's postinst may replace resolv.conf with a /run symlink.
@@ -162,11 +173,39 @@ Package: firefox*
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000
 PIN
-apt-get $APT_OPTS update
+apt-get $APT_OPTS update --error-on=any
 apt-get $APT_OPTS install -y --no-install-recommends firefox
 # Ensure this is the native package, not Ubuntu's Snap transition package.
 dpkg-query -W -f='${Version}\n' firefox | grep -qv snap
 
+# A UTF-8 session and a usable keyboard are also needed in the installer.
+locale-gen en_US.UTF-8 si_LK.UTF-8
+update-locale LANG=en_US.UTF-8
+# Use the desktop's NetworkManager for Ethernet and Wi-Fi. Do not inherit
+# the build host's network configuration or run a second DHCP client.
+install -d /etc/NetworkManager/conf.d /etc/netplan
+cat > /etc/netplan/01-nova.yaml <<'NETPLAN'
+network:
+  version: 2
+  renderer: NetworkManager
+NETPLAN
+chmod 0600 /etc/netplan/01-nova.yaml
+cat > /etc/NetworkManager/conf.d/20-nova.conf <<'NM'
+[main]
+dns=systemd-resolved
+[ifupdown]
+managed=true
+NM
+# Generate the Plasma and SDDM background from the same scalable artwork.
+wallpaper=/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png
+install -d "$(dirname "$wallpaper")"
+rsvg-convert -o "$wallpaper" /usr/share/nova/horizon.svg
+test -s "$wallpaper"
+# Render the live and installed welcome windows in both languages offline.
+config=$(mktemp -d)
+QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$config" XDG_CACHE_HOME="$config" \
+    /usr/local/bin/nova-welcome --self-test
+rm -rf -- "$config"
 # Live media uses an unprivileged temporary desktop account with SDDM
 # autologin. The installer sets its password and removes this live-only
 # autologin configuration from the installed system.
@@ -183,7 +222,9 @@ LockOnResume=false
 Timeout=0
 LOCK
 chown nova:nova /home/nova/.config/kscreenlockerrc
-usermod -aG audio,video,input nova || true
+# logind grants device access to the active session. No permanent input group.
+install -d -m 755 /etc/X11
+printf '/usr/bin/sddm\n' > /etc/X11/default-display-manager
 install -d -m 755 /etc/sddm.conf.d
 cat > /etc/sddm.conf.d/10-nova-live-autologin.conf <<'SDDM'
 [Autologin]
@@ -192,8 +233,27 @@ Session=plasma.desktop
 Relogin=false
 SDDM
 
+cat > /etc/sddm.conf.d/20-nova.conf <<'THEME'
+[Theme]
+Current=breeze
+[Users]
+RememberLastUser=true
+THEME
+install -d -m 0755 /var/lib/sddm
+printf '[Last]\nUser=nova\nSession=/usr/share/xsessions/plasma.desktop\n' > /var/lib/sddm/state.conf
+chown sddm:sddm /var/lib/sddm/state.conf
 systemctl set-default graphical.target
-systemctl enable sddm.service NetworkManager.service systemd-resolved.service
+systemctl enable sddm.service NetworkManager.service systemd-resolved.service systemd-timesyncd.service bluetooth.service cups.socket
+# Ubuntu's sddm unit can be static. Set the display manager explicitly.
+test -f /lib/systemd/system/sddm.service
+ln -sfn /lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
+test -d /usr/share/sddm/themes/breeze
+printf '[General]\nbackground=%s\n' "$wallpaper" > /usr/share/sddm/themes/breeze/theme.conf.user
+test -x /usr/bin/plasma-discover
+test -x /usr/bin/nmcli
+test -x /usr/bin/wpctl
+test -f /usr/lib/systemd/user/dbus.socket
+test -x /usr/bin/udisksctl
 
 # Fail the image build if a real Plasma desktop/login or its core PC apps are
 # missing. The browser is an ordinary application, never the desktop shell.
@@ -211,8 +271,9 @@ test -x /usr/local/sbin/nova-install
 test -x /usr/local/sbin/nova-live-installer-launcher
 command -v grub-install >/dev/null 2>&1 || { echo 'ERROR: grub-install missing (expected from grub2-common)' >&2; exit 1; }
 test -x /usr/local/sbin/nova-account-setup
-python3 -m py_compile /usr/local/sbin/nova-account-setup
-bash -n /usr/local/sbin/nova-install /usr/local/sbin/nova-live-installer-launcher
+python3 -m py_compile /usr/local/sbin/nova-account-setup /usr/local/sbin/nova-disks
+bash -n /usr/local/sbin/nova-install
+sh -n /usr/local/sbin/nova-live-installer-launcher
 # Assert the Ubuntu generic kernel and native Firefox package are present.
 compgen -G "/boot/vmlinuz-*-generic" >/dev/null || { echo 'ERROR: Ubuntu generic kernel missing' >&2; exit 1; }
 firefox --version
@@ -224,6 +285,12 @@ visudo -cf /etc/sudoers
 # Live systems must not require fsck or passwords on first boot.
 # Ensure the live-boot hooks made it into the initramfs.
 update-initramfs -u -k all
+for initrd in /boot/initrd.img-*-generic; do
+	lsinitramfs "$initrd" | grep -E '(^|/)scripts/live$' >/dev/null || {
+		echo "Missing live-boot initramfs script in $initrd" >&2
+		exit 1
+	}
+done
 
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt
@@ -252,7 +319,7 @@ trap - EXIT
 echo "STAGE: mksquashfs"
 log "Assembling the live filesystem (squashfs)"
 # Keep /boot in the rootfs too: the disk installer copies its kernel/initrd from there.
-mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp xz -b 1M -noappend
+mksquashfs "${ROOTFS}" "${LIVE_DIR}/filesystem.squashfs" -comp zstd -Xcompression-level 7 -b 1M -noappend -no-progress
 
 KERNEL=$(basename "$(ls "${ROOTFS}"/boot/vmlinuz-* | sort -V | tail -n 1)")
 INITRD=$(basename "$(ls "${ROOTFS}"/boot/initrd.img-* | sort -V | tail -n 1)")
@@ -280,7 +347,7 @@ EOF
 else
 	cat > "${ISO_ROOT}/boot/grub/grub.cfg" <<'EOF'
 set default=nova-live
-set timeout=5
+set timeout=10
 menuentry "NOVA OS Live" --id=nova-live {
 	linux /live/vmlinuz boot=live username=nova hostname=nova-os quiet splash
 	initrd /live/initrd.img
@@ -305,7 +372,7 @@ fi
 
 echo "STAGE: grub-mkrescue"
 log "Creating hybrid BIOS/UEFI ISO"
-grub-mkrescue -o "${OUTPUT}" "${ISO_ROOT}" >/dev/null
+grub-mkrescue -o "${OUTPUT}" -iso-level 3 "${ISO_ROOT}" >/dev/null
 
 ( cd "$(dirname "${OUTPUT}")" && sha256sum "$(basename "${OUTPUT}")" > "$(basename "${OUTPUT}").sha256" )
 

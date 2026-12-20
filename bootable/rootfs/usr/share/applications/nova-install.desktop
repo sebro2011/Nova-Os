@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Install NOVA OS
+Name[si]=NOVA OS ස්ථාපනය කරන්න
+Comment=Install to a disk and erase its contents
+Exec=konsole --separate --fullscreen -e sudo /usr/local/sbin/nova-install
+TryExec=/usr/local/sbin/nova-install
+Icon=drive-harddisk
+Categories=System;

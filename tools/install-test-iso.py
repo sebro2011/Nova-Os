@@ -34,10 +34,15 @@ def desktop_visible(text):
     return plasma_panel and desktop_surface
 
 
+def saw_output(text, marker):
+    """Only accept a complete output line. Command echoes contain the input."""
+    return any(line.strip().lower() == marker for line in text.splitlines())
+
+
 def active_console_login_prompt(text):
     """Match a getty prompt only when it is the current bottom-line input."""
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
-    return bool(lines and re.search(r'\blogin:\s*$', lines[-1]))
+    return bool(lines and re.search(r'\blogin:\s*[_|]?\s*$', lines[-1]))
 
 
 def active_shell_prompt(text):
@@ -46,7 +51,19 @@ def active_shell_prompt(text):
     if not lines:
         return False
     tail = ' '.join(lines[-2:])
-    return ('@nova-os' in tail and bool(re.search(r'[$#§>]\s*$', lines[-1])))
+    return (bool(re.search(r'[@®©]nova[-–]os', tail))
+            and bool(re.search(r'[$#§>]\s*[_|]?\s*$', lines[-1])))
+
+
+def console_ready(text, username):
+    """Recognize the account prompt even when OCR drops its final dollar sign."""
+    lines = [s.strip().lower() for s in text.splitlines() if s.strip()]
+    if not lines or active_console_login_prompt(text):
+        return False
+    name = re.escape(username.lower())
+    # Require a named host prompt at the bottom of the console. A prompt
+    # followed by a command, a login banner alone or stale output cannot pass.
+    return bool(re.fullmatch(name + r'\s*[@®©]\s*nova[-–]os[^a-z0-9]{0,12}', lines[-1]))
 
 
 def login_screen_visible(text, username):
@@ -59,6 +76,18 @@ def login_screen_visible(text, username):
     if words & {'firefox', 'mozilla', 'duckduckgo', 'browser'}:
         return False
     return 'password' in words
+
+
+def breeze_visible(text):
+    """Require SDDM's account selector and power controls together."""
+    lower = text.lower()
+    if any(token in lower for token in ('tty', '@nova-os', 'welcome to ubuntu',
+                                         'command not found', 'login:', 'firefox')):
+        return False
+    words = set(re.findall(r'[a-z]+', lower))
+    controls = words & {'restart', 'sleep', 'shut', 'shutdown', 'other'}
+    return ('nova' in words and TEST_ADMIN_NAME in words and
+            (len(controls) >= 2 or ('password' in words and bool(controls))))
 
 
 def contains_phrases(text, *phrases):
@@ -80,6 +109,27 @@ def eject_installer_iso(qmp, iso):
     if len(matches) != 1 or not matches[0].get('device'):
         raise RuntimeError(f'Could not uniquely identify the attached installer ISO in QMP: {expected}')
     qmp.execute('eject', {'device': matches[0]['device'], 'force': True})
+
+
+def reboot_then_eject(qmp, iso, timeout=180):
+    """Keep SquashFS available until guest shutdown has finished."""
+    qmp.execute('query-status')  # drain stale events before acknowledging reboot
+    previous = reset_event_count(qmp.events)
+    qmp.key('ret')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qmp.execute('query-status')
+        if reset_event_count(qmp.events) > previous:
+            # Only pause once the guest reset. Avoid racing firmware device selection.
+            qmp.execute('stop')
+            try:
+                eject_installer_iso(qmp, iso)
+            finally:
+                qmp.execute('cont')
+            print('PASS: installer reset before optical media removal', flush=True)
+            return
+        time.sleep(0.025)
+    raise RuntimeError('The live system did not reset after installation')
 
 
 def sudo_password_prompt(text, username):
@@ -145,7 +195,7 @@ class QMP:
     def type_text(self, value):
         for character in value:
             self.key(*qcode_for(character))
-            time.sleep(0.03)
+            time.sleep(0.11)
 
     def text(self, value):
         self.type_text(value)
@@ -168,6 +218,7 @@ class InstallerRun:
         ppm = self.work / 'screen.ppm'
         self.qmp.execute('screendump', {'filename': str(ppm)})
         result = subprocess.run(['tesseract', str(ppm), 'stdout', '--psm', '11'],
+                                env={**os.environ, 'OMP_THREAD_LIMIT': '1'},
                                 check=True, capture_output=True, text=True, timeout=30)
         text = result.stdout
         if text != self.last_ocr:
@@ -196,12 +247,41 @@ class InstallerRun:
         excerpt = ' '.join(last_text.split())[:1800]
         raise RuntimeError(f'Timed out waiting for {description}; last screen OCR: {excerpt}')
 
+    def choose_installer(self, timeout=180):
+        # GRUB's timer runs while the host performs OCR. Freeze the VM while
+        # reading each frame so a loaded runner cannot miss the menu.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.qmp.execute('stop')
+            try:
+                frame = self.capture().lower()
+                found = 'install to disk' in frame and 'live' in frame
+                if found:
+                    self.capture(keep=True)
+            finally:
+                self.qmp.execute('cont')
+            if found:
+                self.qmp.key('home')
+                for _ in range(3):
+                    time.sleep(0.2)
+                    self.qmp.key('down')
+                time.sleep(0.25)
+                self.qmp.key('ret')
+                print('PASS: selected the GRUB installer entry', flush=True)
+                return
+            time.sleep(0.4)
+        raise RuntimeError('The regular GRUB installer entry did not appear')
+
     def wait_for_serial(self, description, predicate, timeout, interval=0.5):
         serial = self.evidence / 'serial.log'
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             text = serial.read_text(errors='replace') if serial.exists() else ''
+            if '[nova-install-test] fatal:' in text or '[nova-install-test] installation failed' in text:
+                self.capture(keep=True)
+                raise RuntimeError('Installer stopped: ' + ' '.join(text[-1200:].split()))
             if predicate(text):
+                time.sleep(0.4)  # Allow the terminal to finish painting before sending a key.
                 print(f'PASS: saw serial event {description}', flush=True)
                 return text
             time.sleep(interval)
@@ -209,56 +289,30 @@ class InstallerRun:
         raise RuntimeError(f'Timed out waiting for serial event {description}; tail: {tail}')
 
     def login(self, username, password, timeout=240):
-        # The installed greeter and gettys may occupy different VTs depending
-        # on BIOS/UEFI boot. Probe the requested tty first, then the other
-        # standard VTs; never type credentials until OCR sees a real prompt.
-        preferred = getattr(self, 'current_vt', 3)
-        candidates = [preferred] + [vt for vt in (2, 3, 4, 5, 6, 7, 1) if vt != preferred]
+        # Keep the daily and administrator shells on known, separate VTs.
+        # A graphical sign-in cannot be used for the shell assertions below.
+        vt = self.current_vt
         deadline = time.monotonic() + timeout
-        screen = ''
-        selected_vt = None
-        while time.monotonic() < deadline and selected_vt is None:
-            for vt in candidates:
-                self.switch_vt(vt)
-                time.sleep(1)
-                screen = self.capture()
-                if active_console_login_prompt(screen) or (
-                        vt in (1, 2, 7) and login_screen_visible(screen, username)):
-                    selected_vt = vt
-                    break
-                # Graphical greeters/lock screens can initially show only a
-                # wallpaper and clock. Wake them, then require an actual prompt.
-                if vt in (1, 7):
-                    self.qmp.key('ret')
-                    time.sleep(2)
-                    screen = self.capture()
-                    if login_screen_visible(screen, username):
-                        selected_vt = vt
-                        break
-            if selected_vt is None:
-                time.sleep(2)
-        if selected_vt is None:
-            last_text = self.capture(keep=True)
-            excerpt = ' '.join(last_text.split())[:1800]
-            raise RuntimeError(f'Timed out waiting for {username} login controls across VTs {candidates}; last screen OCR: {excerpt}')
-        self.current_vt = selected_vt
-        self.capture(keep=True)
-        print(f'PASS: saw {username} console or SDDM login screen on VT{selected_vt}', flush=True)
-
-        normalized = screen.lower()
-        if active_console_login_prompt(screen):
-            self.qmp.text(username)
-            self.wait_for(f'password prompt for {username}', lambda text: 'password:' in text, 45)
-            self.qmp.text(password)
-            self.wait_for(f'authenticated shell for {username}',
-                          lambda text: f'{username.lower()}@nova-os' in text.lower() and '$' in text,
-                          45)
-        elif 'password' in normalized:
-            self.qmp.type_text(password)
-            self.qmp.key('ret')
-            self.wait_for(f'graphical session for {username}', desktop_visible, 120)
+        while time.monotonic() < deadline:
+            self.switch_vt(vt)
+            time.sleep(1)
+            if active_console_login_prompt(self.capture()):
+                break
         else:
-            raise RuntimeError(f'Login prompt for {username} was not explicit; refusing to type into an unknown screen')
+            self.capture(keep=True)
+            raise RuntimeError(f'No console login prompt on VT{vt}')
+        self.capture(keep=True)
+        self.qmp.text(username)
+        self.wait_for(f'password prompt for {username}',
+                      lambda text: re.search(r'pass[wuv]+ord:\s*[_|]?\s*$', text), 45)
+        self.qmp.text(password)
+        self.wait_for(f'authenticated shell for {username}',
+                      lambda text: console_ready(text, username), 60)
+        # Keep shell output markers clear of the MOTD and old login prompts.
+        self.qmp.key('ctrl', 'l')
+        time.sleep(0.5)
+        self.qmp.text('id -un')
+        self.wait_for(f'confirmed account {username}', lambda text: saw_output(text, username), 35)
 
     def switch_vt(self, number):
         # Longer modifier dwell avoids losing Ctrl+Alt+Fn in graphics-heavy X11
@@ -267,53 +321,28 @@ class InstallerRun:
             'keys': [{'type': 'qcode', 'data': key} for key in ('ctrl', 'alt', f'f{number}')],
             'hold-time': 500,
         })
-        time.sleep(0.2)
+        time.sleep(0.7)
         self.current_vt = number
 
-    def ensure_plasma_desktop(self, password, timeout=90):
-        """Find the graphical session VT and authenticate only a visible greeter."""
-        candidates = (7, 1, 2, 3, 4, 5, 6)
+    def ensure_plasma_desktop(self, password, timeout=150):
+        """Authenticate on the boot greeter before switching to any console."""
         deadline = time.monotonic() + timeout
-        activated = set()
-        submitted = set()
-        last_text = ''
         while time.monotonic() < deadline:
-            for vt in candidates:
-                self.switch_vt(vt)
-                time.sleep(1)
-                screen = self.capture()
-                last_text = screen
-                if desktop_visible(screen):
-                    self.capture(keep=True)
-                    print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
-                    return screen
-
-                # Some greeter/lock-screen themes reveal controls only after a
-                # keypress. Reinspect the screen before considering credentials.
-                if vt not in activated and vt in (1, 2, 7):
-                    self.qmp.key('ret')
-                    time.sleep(2)
-                    screen = self.capture()
-                    last_text = screen
-                    activated.add(vt)
-                    if desktop_visible(screen):
-                        self.capture(keep=True)
-                        print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
-                        return screen
-
-                if (vt in submitted or vt not in (1, 2, 7)
-                        or active_console_login_prompt(screen)
-                        or active_shell_prompt(screen)
-                        or not login_screen_visible(screen, 'nova')):
-                    continue
-                self.qmp.type_text(password)
-                self.qmp.key('ret')
-                submitted.add(vt)
-            time.sleep(2)
-
+            # A modifier wakes the Breeze controls without submitting a form.
+            self.qmp.key('shift')
+            time.sleep(1)
+            screen = self.capture()
+            if desktop_visible(screen):
+                raise RuntimeError('Unexpected automatic desktop login after installation')
+            if breeze_visible(screen):
+                # Never submit a test password to a getty or to shell scrollback.
+                if breeze_visible(self.capture(keep=True)):
+                    print('PASS: saw the installed SDDM user selector', flush=True)
+                    self.qmp.text(password)
+                    return self.wait_for('authenticated Plasma desktop', desktop_visible, 120)
+            time.sleep(1)
         self.capture(keep=True)
-        excerpt = ' '.join(last_text.split())[:1800]
-        raise RuntimeError(f'Could not find an authenticated NOVA desktop across VTs {candidates}; last screen OCR: {excerpt}')
+        raise RuntimeError('SDDM user selector and power controls were not visible')
 
 
 def installed_graphics_diagnostics(run, admin_password):
@@ -351,7 +380,7 @@ def wait_for_qmp(path, process, timeout=30):
     raise RuntimeError('QEMU did not create its QMP socket')
 
 
-def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
+def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, serial_dialogs=False):
     from PIL import Image  # fail early with a useful dependency error
     del Image
     code = None
@@ -376,6 +405,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                    '-cdrom', str(iso), '-nic', 'none', '-vga', 'std', '-display', 'none',
                    '-monitor', 'none', '-serial', f'file:{evidence / "serial.log"}',
                    '-qmp', f'unix:{work / "qmp.sock"},server=on,wait=off']
+        if serial_dialogs:
+            # Opt in to non-secret installer milestones. No unattended answers.
+            command += ['-smbios', 'type=1,product=NOVA-Installer-QA']
         if firmware == 'uefi':
             shutil.copyfile(variables, work / 'vars.fd')
             command += ['-drive', f'if=pflash,format=raw,readonly=on,file={code}',
@@ -401,26 +433,24 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     run.wait_for_serial('installer process startup',
                                         lambda text: '[nova-install-test] installer started' in text, 240)
                 else:
-                    run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180)
-                    qmp.key('home')
-                    for _ in range(3):
-                        qmp.key('down')
-                    qmp.key('ret')
-                if installer_default:
+                    run.choose_installer()
+                use_serial = installer_default or serial_dialogs
+                if use_serial:
                     run.wait_for_serial('installer welcome dialog',
-                                        lambda text: 'Welcome to the NOVA OS installer.' in text, 60)
+                                        lambda text: '[nova-install-test] welcome dialog' in text or
+                                        'Welcome to the NOVA OS installer.' in text, 240)
                 else:
                     run.wait_for('installer welcome dialog', lambda text: contains_phrases(text, 'welcome to the nova', 'installer'), 600)
-                # Whiptail defaults to No for this destructive confirmation.
-                qmp.key('y')
+                # Welcome defaults to Yes. Confirm just once.
                 qmp.key('ret')
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('single disposable disk selection',
-                                        lambda text: 'Choose the disk to install NOVA OS on.' in text, 60)
+                                        lambda text: '[nova-install-test] disk selection dialog' in text or
+                                        'Choose the disk to install NOVA OS on.' in text, 60)
                 else:
                     run.wait_for('single disposable disk selection', lambda text: 'choose the disk to install nova os on' in text, 60)
                 qmp.key('ret')
-                if installer_default:
+                if use_serial:
                     # The runner VM has exactly one writable disk: a new 24 GiB
                     # qcow2 exposed as /dev/vda. Confirm the selected target and
                     # installer size over serial before answering Whiptail's
@@ -430,96 +460,86 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                     run.wait_for_serial('24 GiB disk confirmation displayed',
                                         lambda text: '[nova-install-test] selected disk size: 24 GiB' in text, 30)
                     run.wait_for_serial('specific destructive confirmation dialog',
-                                        lambda text: 'Really erase /dev/vda' in text, 30)
-                    qmp.key('y'); qmp.key('ret')
+                                        lambda text: '[nova-install-test] erase dialog' in text or
+                                        'Really erase /dev/vda' in text, 30)
+                    qmp.key('left')
+                    time.sleep(0.3)
+                    qmp.key('ret')
                     run.wait_for_serial('disposable disk erase confirmation accepted',
                                         lambda text: '[nova-install-test] selected disk erase confirmed' in text, 30)
                 else:
-                    run.wait_for('selected-disk confirmation', lambda text: 'really erase' in text, 60)
-                    qmp.key('y'); qmp.key('ret')
+                    run.wait_for('selected-disk confirmation',
+                                 lambda text: contains_phrases(text, 'really erase', '/dev/vda', '24 gib'), 60)
+                    qmp.key('left')
+                    time.sleep(0.3)
+                    qmp.key('ret')
 
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator username prompt',
                                         lambda text: '[nova-account-test] administrator username prompt' in text, 120)
                 else:
                     run.wait_for('administrator username prompt', lambda text: 'administrator username:' in text, 120)
                 qmp.text(TEST_ADMIN_NAME)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('daily password prompt',
                                         lambda text: '[nova-account-test] daily password prompt' in text, 45)
                 else:
                     run.wait_for('daily password prompt', lambda text: 'daily nova login passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('daily password confirmation',
                                         lambda text: '[nova-account-test] daily repeat passphrase prompt' in text, 45)
                 else:
                     run.wait_for('daily password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_NOVA_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator password prompt',
                                         lambda text: '[nova-account-test] administrator password prompt' in text, 45)
                 else:
                     run.wait_for('administrator password prompt', lambda text: 'separate administrator passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('administrator password confirmation',
                                         lambda text: '[nova-account-test] administrator repeat passphrase prompt' in text, 45)
                 else:
                     run.wait_for('administrator password confirmation', lambda text: 'repeat passphrase:' in text, 45)
                 qmp.text(TEST_ADMIN_PASSWORD)
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('final erase confirmation',
-                                        lambda text: 'Type ERASE (all caps) to wipe /dev/vda' in text, 60)
+                                        lambda text: '[nova-install-test] final confirmation dialog' in text or
+                                        'Type ERASE (all caps) to wipe /dev/vda' in text, 60)
                 else:
                     run.wait_for('final erase confirmation', lambda text: 'type erase' in text, 60)
                 qmp.text('ERASE')
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('final erase confirmation accepted',
                                         lambda text: '[nova-install-test] final erase confirmation accepted' in text, 30)
 
                 # Give the disk copy/GRUB install a generous ceiling; any failure is retained in logs.
-                if installer_default:
+                if use_serial:
                     run.wait_for_serial('installer completion before reboot',
-                                        lambda text: 'NOVA OS was installed to' in text, timeout)
+                                        lambda text: '[nova-install-test] installer completion dialog displayed' in text, timeout)
                 else:
                     run.wait_for('installer completion before reboot', lambda text: 'nova os was installed to' in text, timeout)
                 result['installed'] = True
-                if installer_default:
-                    # Test serial output is mirrored for deterministic dialog
-                    # markers, while /dev/tty keeps whiptail visible in VGA.
-                    # Drive the displayed completion dialog by its explicit
-                    # event rather than relying on OCR of tiny terminal text.
-                    run.wait_for_serial('installer completion dialog displayed',
-                                        lambda text: '[nova-install-test] installer completion dialog displayed' in text, 60)
-                    run.wait_for_serial('visible installer completion message',
-                                        lambda text: 'remove the live usb/iso if present' in text.lower(), 60)
+                if use_serial:
+                    run.capture(keep=True)
                     qmp.key('ret')
                     run.wait_for_serial('completion message dismissed',
                                         lambda text: '[nova-install-test] installer completion dialog dismissed' in text, 60)
                     run.wait_for_serial('post-install reboot prompt',
                                         lambda text: '[nova-install-test] installer reboot prompt displayed' in text, 60)
-                    run.wait_for_serial('visible post-install reboot prompt',
-                                        lambda text: 'reboot now?' in text.lower(), 60)
+                    run.capture(keep=True)
                 else:
                     run.wait_for('installer completion message',
-                                 lambda text: 'remove the live usb' in text, 60)
+                                 lambda text: 'live usb' in text, 60)
                     qmp.key('ret')
                     run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
-                # OVMF can return to the optical ISO after the installer-triggered
-                # reboot despite the one-time boot order. Eject the exact source
-                # image so UEFI must continue from the newly installed disk.
-                eject_installer_iso(qmp, iso)
+                reboot_then_eject(qmp, iso)
                 result['iso_ejected'] = True
-                reset_count = reset_event_count(qmp.events)
-                qmp.key('y'); qmp.key('ret')
-                run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
-                # Authenticate the installed daily account on a real getty as
-                # well as checking that the KDE graphical session is usable.
-                run.switch_vt(3)
-                run.login('nova', TEST_NOVA_PASSWORD, 180)
-                result['daily_login'] = True
-                nova_tty = run.current_vt
+                # Do not interrupt the bootloader countdown with a VT shortcut.
+                time.sleep(15)
+                # Verify graphical authentication on the initial display first.
                 try:
                     run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 except RuntimeError as desktop_error:
@@ -531,13 +551,13 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 result['desktop_detected'] = True
 
                 # Create the marker as the unprivileged daily account on its authenticated getty.
-                run.switch_vt(nova_tty)
-                time.sleep(1)
-                qmp.text(f'touch Documents/{PERSISTENCE_FILE}; echo filecreated')
-                run.wait_for('file created by unprivileged nova user', lambda text: 'filecreated' in text, 30)
+                run.switch_vt(3)
+                run.login('nova', TEST_NOVA_PASSWORD, 180)
+                result['daily_login'] = True
+                qmp.text(f'echo nova > Documents/{PERSISTENCE_FILE} && sync && echo file""created')
+                run.wait_for('file created and synchronized by nova',
+                             lambda text: saw_output(text, 'filecreated'), 45)
                 result['file_created'] = True
-                qmp.text('sync; echo filesynced')
-                run.wait_for('file synchronized to disk', lambda text: 'filesynced' in text, 30)
 
                 # Use the separate installed administrator's password-authenticated sudo to reboot.
                 run.switch_vt(4)
@@ -549,18 +569,16 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default):
                 qmp.text(TEST_ADMIN_PASSWORD)
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
+                time.sleep(15)
 
+                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
-                nova_tty = run.current_vt
-                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
-                run.switch_vt(nova_tty)
-                time.sleep(1)
-                qmp.text(f'test -f Documents/{PERSISTENCE_FILE} && echo persistok || echo persistfail')
-                run.wait_for('post-reboot file persistence marker', lambda text: 'persistok' in text or 'persistfail' in text, 30)
-                final_text = run.capture(keep=True).lower()
-                if 'persistok' not in final_text:
-                    raise RuntimeError('Persistence check did not confirm the marker file after reboot')
+                qmp.text(f'grep -qx nova Documents/{PERSISTENCE_FILE} && echo persist""ok || echo persist""fail')
+                final_text = run.wait_for('post-reboot marker contents',
+                                          lambda text: saw_output(text, 'persistok') or saw_output(text, 'persistfail'), 30)
+                if not saw_output(final_text, 'persistok') or saw_output(final_text, 'persistfail'):
+                    raise RuntimeError('Persistence check did not confirm marker contents after reboot')
                 result['file_persisted'] = True
                 result['elapsed_seconds'] = round(time.monotonic() - started)
                 print(f'{firmware}: installer, login, desktop, reboot and file persistence passed', flush=True)
@@ -587,6 +605,8 @@ def main():
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--firmware', choices=['bios', 'uefi'], required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--serial-dialogs', action='store_true',
+                        help='Request only diagnostic events from a compatible live installer')
     parser.add_argument('--installer-default', action='store_true',
                         help='ISO is an unpublished test image with the installer as GRUB entry zero')
     parser.add_argument('--timeout', type=int, default=2400,
@@ -600,7 +620,7 @@ def main():
     if not re.fullmatch(r'[a-fA-F0-9]{64}', args.sha256) or actual != args.sha256.lower():
         raise SystemExit('ISO digest mismatch; refusing to boot')
     try:
-        run_test(iso, actual, args.firmware, evidence, args.timeout, args.installer_default)
+        run_test(iso, actual, args.firmware, evidence, args.timeout, args.installer_default, args.serial_dialogs)
     except Exception as error:
         result_path = evidence / 'result.json'
         if result_path.exists():

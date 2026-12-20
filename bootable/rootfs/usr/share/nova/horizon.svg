@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="sky" x2="0.28" y2="1">
+      <stop stop-color="#070c21"/><stop offset=".52" stop-color="#14184b"/>
+      <stop offset=".85" stop-color="#493689"/><stop offset="1" stop-color="#9070bc"/>
+    </linearGradient>
+    <radialGradient id="aurora">
+      <stop stop-color="#9bfaff"/><stop offset=".27" stop-color="#1cb4db" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#087bd5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ridge" x1=".22" y1=".22" x2=".72" y2=".85">
+      <stop stop-color="#8fa9f8"/><stop offset=".45" stop-color="#594ba0"/><stop offset="1" stop-color="#202253"/>
+    </linearGradient>
+    <linearGradient id="night" x1=".3" y1="0" x2=".75" y2=".9">
+      <stop stop-color="#293973"/><stop offset=".6" stop-color="#131936"/><stop offset="1" stop-color="#060d20"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="1" y2=".05">
+      <stop stop-color="#a49afb" stop-opacity="0"/><stop offset=".68" stop-color="#78e8ff"/>
+      <stop offset="1" stop-color="#9a9bff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="moon" cx=".75" cy=".2" r=".83">
+      <stop stop-color="#fffdf4"/><stop offset=".7" stop-color="#e2fbff"/><stop offset="1" stop-color="#9dcfeb"/>
+    </radialGradient>
+    <pattern id="stars" width="631" height="343" patternUnits="userSpaceOnUse">
+      <g fill="#d3e6ff">
+        <circle cx="81" cy="45" r="1"/><circle cx="284" cy="91" r=".7"/>
+        <circle cx="380" cy="248" r="1.2"/><circle cx="530" cy="281" r=".7"/>
+        <circle cx="584" cy="161" r=".8"/><circle cx="189" cy="204" r="1.3"/>
+        <circle cx="42" cy="286" r=".7"/><circle cx="400" cy="20" r=".8"/>
+        <circle cx="147" cy="132" r=".6"/><circle cx="544" cy="65" r="1.1"/>
+      </g>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1920v1080H0z"/>
+  <path fill="url(#stars)" opacity=".72" d="M0 0h1920v820H0z"/>
+  <ellipse cx="1410" cy="535" rx="900" ry="640" fill="url(#aurora)"/>
+  <circle cx="1400" cy="510" r="144" fill="url(#moon)"/>
+  <g fill="none" stroke="#e3f5ff" opacity=".38">
+    <circle cx="1400" cy="510" r="163"/><circle cx="1400" cy="510" r="207" opacity=".38"/>
+    <path d="M817 405l235-131m-192 146 84-47"/>
+  </g>
+  <path fill="url(#ridge)" d="M0 510C483 412 694 862 1063 686S1591 491 1920 541V1080H0Z"/>
+  <path fill="url(#night)" d="M0 479C600 462 804 1019 1397 679Q1700 500 1920 442V1080H0Z"/>
+  <path fill="none" stroke="url(#rim)" stroke-width="3" d="M0 479C600 462 804 1019 1397 679Q1700 500 1920 442"/>
+  <path fill="url(#night)" d="M0 987C715 994 1093 463 1920 851V1080H0Z"/>
+  <path fill="none" stroke="url(#rim)" opacity=".55" stroke-width="2" d="M0 987C715 994 1093 463 1920 851"/>
+  <path fill="#080f23" d="M0 801C430 626 789 1247 1920 795V1080H0Z"/>
+</svg>

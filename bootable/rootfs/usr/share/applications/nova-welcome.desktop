@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NOVA Welcome
+Name[si]=NOVA වෙත සාදරයෙන් පිළිගනිමු
+Comment=Set up this PC and open desktop tools
+Exec=/usr/local/bin/nova-welcome
+Icon=nova-welcome
+Categories=System;Settings;
+StartupNotify=true

@@ -6,6 +6,7 @@ file. Apply to the mounted target via argv-safe chroot commands, never the live
 machine's account database. No default credentials or root-password login.
 """
 import getpass
+import grp
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,8 @@ import warnings
 def test_serial_note(message):
     """Emit non-secret interaction milestones only for the disposable VM test."""
     try:
-        if 'nova.install.test=1' not in Path('/proc/cmdline').read_text().split():
+        if ('nova.install.test=1' not in Path('/proc/cmdline').read_text().split()
+                and Path('/sys/class/dmi/id/product_name').read_text().strip() != 'NOVA-Installer-QA'):
             return
         with Path('/dev/ttyS0').open('w', encoding='utf-8') as serial:
             serial.write(f'[nova-account-test] {message}\n')
@@ -79,8 +81,12 @@ def collect():
             try:
                 pwd.getpwnam(name)
             except KeyError:
-                break
-            raise ValueError('That account already exists. Choose another name.')
+                try:
+                    grp.getgrnam(name)
+                except KeyError:
+                    if not (Path('/home') / name).exists():
+                        break
+            raise ValueError('That username, group or home is already in use.')
         except ValueError as error:
             print(str(error), file=sys.stderr)
     return {'admin': name, 'dailyHash': password_hash('Daily nova login passphrase: '),

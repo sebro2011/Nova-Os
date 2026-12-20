@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, call, patch
 
 path = Path(__file__).resolve().parents[2] / 'tools/install-test-iso.py'
 loader = importlib.machinery.SourceFileLoader('install_test_iso', str(path))
@@ -19,6 +20,12 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.desktop_visible('Welcome to Firefox'))
         self.assertFalse(installer_test.desktop_visible('NOVA Desktop Files Terminal'))
 
+    def test_markers_must_be_output_not_command_echoes(self):
+        command = 'nova@nova-os:~$ test -f marker && echo persistok || echo persistfail'
+        self.assertFalse(installer_test.saw_output(command, 'persistok'))
+        self.assertFalse(installer_test.saw_output(command + '\npersistfail', 'persistok'))
+        self.assertTrue(installer_test.saw_output(command + '\nPERSISTOK\nnova@nova-os:~$', 'persistok'))
+
     def test_login_detection_accepts_sddm_and_console_prompts(self):
         self.assertTrue(installer_test.login_screen_visible('nova Password', 'nova'))
         self.assertTrue(installer_test.login_screen_visible('NOVA OS login:', 'nova'))
@@ -31,6 +38,20 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.active_console_login_prompt(shell))
         self.assertTrue(installer_test.active_shell_prompt(shell))
         self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
+
+    def test_account_prompt_with_misread_dollar_sign(self):
+        for line in ["nova@nova-os:“'", "nova@nova-os :~$", "nova@nova-os :~§ _"]:
+            self.assertTrue(installer_test.console_ready('Welcome to Ubuntu\n' + line, 'nova'))
+        for line in ['nova-os login: nova', 'Password:', 'smokeadmin@nova-os:~$',
+                     'nova@nova-os:~$ sudo reboot', 'nova@nova-os:~$\nnova-os login:']:
+            self.assertFalse(installer_test.console_ready(line, 'nova'))
+
+    def test_breeze_controls_and_both_users_are_required_before_typing(self):
+        self.assertTrue(installer_test.breeze_visible(
+            '2:03 PM\nnova\nsmokeadmin\n[ecocms|\nRestart Shut Dow\nOther...\nSleep'))
+        for frame in ('Password:', 'nova smokeadmin', 'nova@nova-os:~$ Password:',
+                      'nova smokeadmin Restart Sleep tty3', '2:02 PM Sunday'):
+            self.assertFalse(installer_test.breeze_visible(frame))
 
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'
@@ -54,9 +75,50 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertFalse(installer_test.sudo_password_prompt(
             'smokeadmin@nova-os:~$ sudo reboot', 'smokeadmin'))
 
+    @patch.object(installer_test.time, 'sleep')
+    def test_boot_picker_pauses_only_for_ocr_and_resumes_on_error(self, _):
+        run = object.__new__(installer_test.InstallerRun)
+        run.qmp = Mock()
+        run.capture = Mock(return_value='NOVA OS Live\nInstall to disk')
+        run.choose_installer()
+        self.assertEqual(run.qmp.mock_calls, [call.execute('stop'), call.execute('cont'),
+                          call.key('home'), call.key('down'), call.key('down'),
+                          call.key('down'), call.key('ret')])
+        run.qmp.reset_mock()
+        run.capture.side_effect = RuntimeError('capture failed')
+        with self.assertRaisesRegex(RuntimeError, 'capture failed'):
+            run.choose_installer()
+        self.assertEqual(run.qmp.mock_calls, [call.execute('stop'), call.execute('cont')])
+
     def test_reset_events_are_counted_as_qmp_event_names(self):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
         self.assertEqual(installer_test.reset_event_count([]), 0)
+
+    def test_install_media_stays_attached_until_a_new_reset(self):
+        class QMP:
+            def __init__(self):
+                self.events = ['RESET']
+                self.actions = []
+
+            def key(self, name):
+                self.actions.append(name)
+
+            def execute(self, name, args=None):
+                self.actions.append(name)
+                if self.actions.count('query-status') == 3 and name == 'query-status':
+                    self.events.append('RESET')
+                if name == 'query-block':
+                    return [{'device': 'cd', 'removable': True,
+                             'inserted': {'file': '/tmp/live.iso'}}]
+
+        machine = QMP()
+        installer_test.reboot_then_eject(machine, '/tmp/live.iso', 1)
+        self.assertEqual(machine.actions, ['query-status', 'ret', 'query-status', 'query-status',
+                                           'stop', 'query-block', 'eject', 'cont'])
+        timed_out = QMP()
+        with self.assertRaises(RuntimeError):
+            installer_test.reboot_then_eject(timed_out, '/tmp/live.iso', 0)
+        self.assertNotIn('eject', timed_out.actions)
 
     def test_eject_targets_only_the_attached_installer_iso(self):
         class FakeQMP:

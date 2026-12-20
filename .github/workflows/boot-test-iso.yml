@@ -45,7 +45,7 @@ jobs:
       - name: Install virtual machine and evidence tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr python3-pil
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr python3-pil acl
           if [ -e /dev/kvm ]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
@@ -101,7 +101,7 @@ jobs:
           {
             echo '## ISO optical boot smoke test'
             echo 'Evidence: VGA PNGs, OCR, QEMU/serial logs, image provenance and result.json.'
-            echo 'Pass requires NOVA + Desktop + two app labels in two consecutive VGA captures.'
+            echo 'Pass requires Plasma and desktop application labels in two consecutive VGA captures.'
             echo 'OCR may false-negative: inspect images on failure. Serial log may be empty: the release does not enable a serial console.'
             echo 'No hard disk, networking, installer execution or release modifications. UEFI uses unsigned OVMF (not Secure Boot).'
             echo 'Not service/API, persistence, security, real-hardware or daily-use certification.'

@@ -21,13 +21,17 @@ CUSTOM="$(UBUNTU_MIRROR=https://mirror.example.org/ubuntu; nova_ubuntu_config; n
 grep -q 'https://mirror.example.org/ubuntu noble-updates' <<< "$CUSTOM"
 (nova_os_release | bash -n)
 (eval "$(nova_os_release)"; [[ "$ID" == nova && "$ID_LIKE" == 'ubuntu debian' && "$UBUNTU_CODENAME" == noble ]])
-bash -n "$ROOT/bootable/build-iso.sh" "$ROOT/bootable/lib/ubuntu-config.sh" \
+for script in "$ROOT/bootable/build-iso.sh" "$ROOT/bootable/lib/ubuntu-config.sh" \
   "$ROOT/bootable/rootfs/usr/local/sbin/nova-install" \
-  "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"
+  "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"; do
+    bash -n "$script"
+done
 sh -n "$ROOT/bootable/rootfs/usr/local/sbin/nova-live-installer-launcher"
 python3 - "$ROOT" <<'PY'
 from pathlib import Path
 import json, subprocess, sys
+from xml.etree import ElementTree
+from configparser import ConfigParser
 root = Path(sys.argv[1])
 builder = (root / 'bootable/build-iso.sh').read_text()
 workflow = (root / '.github/workflows/build-live-iso.yml').read_text()
@@ -37,10 +41,22 @@ assert '!inputs.test_install_after_build' in workflow, 'installer-only test ISOs
 assert "needs.boot-built-iso.result == 'success'" in workflow, 'release upload requires a passing optical boot test'
 for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
                 'dolphin', 'konsole', 'kate', 'systemsettings', 'plasma-discover',
-                'libreoffice-writer', 'okular', 'firefox', 'network-manager'):
+                'libreoffice-writer', 'okular', 'firefox', 'network-manager', 'dbus-user-session',
+                'wireplumber', 'wpasupplicant', 'polkit-kde-agent-1', 'python3-pyqt5', 'udisks2'):
     assert package in chroot, f'missing PC package: {package}'
 for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova', 'dist/index.html'):
     assert legacy not in builder, f'legacy web-shell build reference remains: {legacy}'
+welcome = root / 'bootable/rootfs/usr/local/bin/nova-welcome'
+compile(welcome.read_text(), str(welcome), 'exec')
+assert '/usr/local/bin/nova-welcome --self-test' in chroot
+for asset in ('nova/horizon.svg', 'icons/hicolor/scalable/apps/nova-welcome.svg'):
+    ElementTree.parse(root / 'bootable/rootfs/usr/share' / asset)
+for entry in ('usr/share/applications/nova-welcome.desktop', 'etc/xdg/autostart/nova-welcome.desktop',
+              'usr/share/applications/nova-install.desktop'):
+    config = ConfigParser(interpolation=None)
+    config.read(root / 'bootable/rootfs' / entry)
+    assert config['Desktop Entry']['Type'] == 'Application'
+    assert config['Desktop Entry']['Exec']
 assert 'systemctl set-default graphical.target' in chroot
 assert 'systemctl enable sddm.service NetworkManager.service' in chroot
 assert 'Session=plasma.desktop' in chroot
@@ -74,10 +90,16 @@ account_setup = (root / 'bootable/rootfs/usr/local/sbin/nova-account-setup').rea
 assert "grep -qw 'nova.install.test=1' /proc/cmdline" in install_script
 assert 'disk selected: ${DISK:-empty}' in install_script
 assert 'selected disk erase confirmed' in install_script and 'final erase confirmation accepted' in install_script
-assert 'tee "$LOG" /dev/tty /dev/ttyS0' in install_script
+assert 'tee "$LOG" >/dev/tty' in install_script
+assert 'tee "$LOG" /dev/tty /dev/ttyS0' not in install_script
+assert 'NOVA-Installer-QA' in install_script and 'NOVA-Installer-QA' in account_setup
 assert 'serial_note "installer completion dialog displayed"' in install_script
 assert 'serial_note "installer completion dialog dismissed"' in install_script
 assert 'serial_note "installer reboot prompt displayed"' in install_script
+assert 'swapoff -a' not in install_script
+assert 'umount -R "${DISK}"*' not in install_script
+assert install_script.index('final erase confirmation accepted') < install_script.rindex('\ncheck_disk\n') < install_script.index('parted -s "$DISK" mklabel')
+assert install_script.index('partprobe "$DISK"') < install_script.index('mkfs.ext4 -F')
 assert 'nova-account-setup --collect' in install_script
 assert install_script.index('nova-account-setup --collect') < install_script.index('parted -s "$DISK" mklabel')
 assert 'nova-account-setup --apply "$TARGET"' in install_script
@@ -104,6 +126,12 @@ assert 'set default=0' in builder and 'set default=nova-live' in builder
 assert 'grub-install --target=x86_64-efi' in install_script
 assert 'grub-install --target=i386-pc' in install_script
 assert '--exclude=/etc/resolv.conf' not in install_script
+assert 'findmnt -rn -M "$candidate" -t squashfs' in install_script
+assert '"$SOURCE/" "$TARGET/"' in install_script
+assert 'chroot "$TARGET" update-grub' in install_script
+assert 'chroot "$TARGET" grub-script-check' in install_script
+assert 'zz-nova-grub' in install_script
+assert 'trap cleanup EXIT' in install_script
 policies = json.loads((root / 'bootable/rootfs/usr/lib/firefox/distribution/policies.json').read_text())
 assert policies['policies']['DisableAppUpdate'] is True
 assert policies['policies']['SkipTermsOfUse'] is True
