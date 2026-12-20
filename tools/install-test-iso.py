@@ -55,6 +55,17 @@ def active_shell_prompt(text):
             and bool(re.search(r'[$#§>]\s*[_|]?\s*$', lines[-1])))
 
 
+def console_ready(text, username):
+    """Recognize the account prompt even when OCR drops its final dollar sign."""
+    lines = [s.strip().lower() for s in text.splitlines() if s.strip()]
+    if not lines or active_console_login_prompt(text):
+        return False
+    name = re.escape(username.lower())
+    # Require a named host prompt at the bottom of the console. A prompt
+    # followed by a command, a login banner alone or stale output cannot pass.
+    return bool(re.fullmatch(name + r'\s*[@®©]\s*nova[-–]os[^a-z0-9]{0,12}', lines[-1]))
+
+
 def login_screen_visible(text, username):
     """Match an active login prompt, not browser copy or console scrollback."""
     if active_console_login_prompt(text):
@@ -296,10 +307,12 @@ class InstallerRun:
                       lambda text: re.search(r'pass[wuv]+ord:\s*[_|]?\s*$', text), 45)
         self.qmp.text(password)
         self.wait_for(f'authenticated shell for {username}',
-                      lambda text: username in text and active_shell_prompt(text), 60)
+                      lambda text: console_ready(text, username), 60)
         # Keep shell output markers clear of the MOTD and old login prompts.
         self.qmp.key('ctrl', 'l')
         time.sleep(0.5)
+        self.qmp.text('id -un')
+        self.wait_for(f'confirmed account {username}', lambda text: saw_output(text, username), 35)
 
     def switch_vt(self, number):
         # Longer modifier dwell avoids losing Ctrl+Alt+Fn in graphics-heavy X11

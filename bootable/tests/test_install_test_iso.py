@@ -39,6 +39,13 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.active_shell_prompt(shell))
         self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
 
+    def test_account_prompt_with_misread_dollar_sign(self):
+        for line in ["nova@nova-os:“'", "nova@nova-os :~$", "nova@nova-os :~§ _"]:
+            self.assertTrue(installer_test.console_ready('Welcome to Ubuntu\n' + line, 'nova'))
+        for line in ['nova-os login: nova', 'Password:', 'smokeadmin@nova-os:~$',
+                     'nova@nova-os:~$ sudo reboot', 'nova@nova-os:~$\nnova-os login:']:
+            self.assertFalse(installer_test.console_ready(line, 'nova'))
+
     def test_breeze_controls_and_both_users_are_required_before_typing(self):
         self.assertTrue(installer_test.breeze_visible(
             '2:03 PM\nnova\nsmokeadmin\n[ecocms|\nRestart Shut Dow\nOther...\nSleep'))
