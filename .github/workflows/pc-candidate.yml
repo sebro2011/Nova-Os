@@ -1,0 +1,107 @@
+name: NOVA PC candidate
+
+# Never publish or sign a candidate. Exercise an ordinary live ISO from the PR.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'bootable/**'
+      - 'tools/*-test-iso.py'
+      - '.github/workflows/pc-candidate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-pc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    outputs:
+      sha256: ${{ steps.image.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source and installer tests
+        run: |
+          bash bootable/tests/test-image-config.sh
+          python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
+      - name: Build and verify normal live ISO
+        id: image
+        shell: bash
+        run: |
+          mkdir -p out
+          sudo bash bootable/build-iso.sh 2>&1 | tee build.log
+          cd out
+          sha256sum -c nova-os-live.iso.sha256
+          digest=$(cut -d ' ' -f1 nova-os-live.iso.sha256)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          printf '{"source_commit":"%s","iso_sha256":"%s","run_id":"%s","installer_test_default":false}\n' \
+            "$GITHUB_SHA" "$digest" "$GITHUB_RUN_ID" > image-source.json
+          xorriso -indev nova-os-live.iso -report_el_torito plain > boot-catalog.txt
+          grep -q BIOS boot-catalog.txt
+          grep -q UEFI boot-catalog.txt
+      - name: Retain build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save unverified image for VM tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-pc-candidate
+          path: out/
+          compression-level: 0
+          retention-days: 7
+  desktop:
+    needs: image
+    uses: ./.github/workflows/boot-test-iso.yml
+    with:
+      artifact_name: nova-pc-candidate
+      iso_sha256: ${{ needs.image.outputs.sha256 }}
+  install:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nova-pc-candidate
+          path: out
+      - name: Install VM tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr python3-pil acl
+          if [ -e /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+      - name: Exercise installer and persistence in a disposable VM
+        env:
+          FIRMWARE: ${{ matrix.firmware }}
+          DIGEST: ${{ needs.image.outputs.sha256 }}
+        run: |
+          python3 tools/install-test-iso.py --iso out/nova-os-live.iso --sha256 "$DIGEST" \
+            --firmware "$FIRMWARE" --output evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-${{ matrix.firmware }}
+          path: evidence/
+          retention-days: 7
