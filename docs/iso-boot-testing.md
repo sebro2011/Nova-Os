@@ -4,7 +4,7 @@ NOVA OS is a KDE Plasma PC image. The installer-acceptance workflow uses a fresh
 
 ## Running a candidate check
 
-The **NOVA PC candidate** pull request workflow builds one ordinary ISO. The image job checks the checksum and the BIOS and UEFI entries in the El Torito boot catalog. Its unverified artifact contains the ISO, SHA-256 file, package list, catalog and source metadata. Four independent VM jobs consume that same ISO. The workflow has read-only repository access and does not create a release. A failed job leaves evidence for diagnosis. A missing or skipped job is not a passing test.
+The **NOVA PC candidate** pull request workflow builds one ordinary ISO. The image job checks the checksum and the BIOS and UEFI entries in the El Torito boot catalog. Its unverified artifact contains the ISO, SHA-256 file, package list, catalog and source metadata. Four independent VM jobs consume that same ISO. The workflow has read-only repository access and does not create a release. A test-only follow-up on the same repository may reuse the previous commit’s image when the builder, configuration and root filesystem inputs match. The original build metadata stays with the image. Manual runs always build a fresh image. A failed job leaves evidence for diagnosis. A missing or skipped job is not a passing test.
 
 For local testing, install QEMU, OVMF, Tesseract and Pillow. Run these commands from the project root after building the ISO.
 

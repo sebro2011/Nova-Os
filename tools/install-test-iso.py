@@ -67,6 +67,18 @@ def login_screen_visible(text, username):
     return 'password' in words
 
 
+def breeze_visible(text):
+    """Require SDDM's account selector and power controls together."""
+    lower = text.lower()
+    if any(token in lower for token in ('tty', '@nova-os', 'welcome to ubuntu',
+                                         'command not found', 'login:', 'firefox')):
+        return False
+    words = set(re.findall(r'[a-z]+', lower))
+    controls = words & {'restart', 'sleep', 'shut', 'shutdown', 'other'}
+    return ('nova' in words and TEST_ADMIN_NAME in words and
+            (len(controls) >= 2 or ('password' in words and bool(controls))))
+
+
 def contains_phrases(text, *phrases):
     normalized = text.lower()
     return all(phrase in normalized for phrase in phrases)
@@ -195,6 +207,7 @@ class InstallerRun:
         ppm = self.work / 'screen.ppm'
         self.qmp.execute('screendump', {'filename': str(ppm)})
         result = subprocess.run(['tesseract', str(ppm), 'stdout', '--psm', '11'],
+                                env={**os.environ, 'OMP_THREAD_LIMIT': '1'},
                                 check=True, capture_output=True, text=True, timeout=30)
         text = result.stdout
         if text != self.last_ocr:
@@ -222,6 +235,31 @@ class InstallerRun:
         last_text = self.capture(keep=True)
         excerpt = ' '.join(last_text.split())[:1800]
         raise RuntimeError(f'Timed out waiting for {description}; last screen OCR: {excerpt}')
+
+    def choose_installer(self, timeout=180):
+        # GRUB's timer runs while the host performs OCR. Freeze the VM while
+        # reading each frame so a loaded runner cannot miss the menu.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self.qmp.execute('stop')
+            try:
+                frame = self.capture().lower()
+                found = 'install to disk' in frame and 'live' in frame
+                if found:
+                    self.capture(keep=True)
+            finally:
+                self.qmp.execute('cont')
+            if found:
+                self.qmp.key('home')
+                for _ in range(3):
+                    time.sleep(0.2)
+                    self.qmp.key('down')
+                time.sleep(0.25)
+                self.qmp.key('ret')
+                print('PASS: selected the GRUB installer entry', flush=True)
+                return
+            time.sleep(0.4)
+        raise RuntimeError('The regular GRUB installer entry did not appear')
 
     def wait_for_serial(self, description, predicate, timeout, interval=0.5):
         serial = self.evidence / 'serial.log'
@@ -259,6 +297,9 @@ class InstallerRun:
         self.qmp.text(password)
         self.wait_for(f'authenticated shell for {username}',
                       lambda text: username in text and active_shell_prompt(text), 60)
+        # Keep shell output markers clear of the MOTD and old login prompts.
+        self.qmp.key('ctrl', 'l')
+        time.sleep(0.5)
 
     def switch_vt(self, number):
         # Longer modifier dwell avoids losing Ctrl+Alt+Fn in graphics-heavy X11
@@ -267,55 +308,28 @@ class InstallerRun:
             'keys': [{'type': 'qcode', 'data': key} for key in ('ctrl', 'alt', f'f{number}')],
             'hold-time': 500,
         })
-        time.sleep(0.2)
+        time.sleep(0.7)
         self.current_vt = number
 
-    def ensure_plasma_desktop(self, password, timeout=90):
-        """Find the graphical session VT and authenticate only a visible greeter."""
-        candidates = (7, 1, 2, 3, 4, 5, 6)
+    def ensure_plasma_desktop(self, password, timeout=150):
+        """Authenticate on the boot greeter before switching to any console."""
         deadline = time.monotonic() + timeout
-        activated = set()
-        submitted = set()
-        last_text = ''
         while time.monotonic() < deadline:
-            for vt in candidates:
-                self.switch_vt(vt)
-                time.sleep(1)
-                screen = self.capture()
-                last_text = screen
-                if desktop_visible(screen):
-                    self.capture(keep=True)
-                    print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
-                    return screen
-
-                # Some greeter/lock-screen themes reveal controls only after a
-                # keypress. Reinspect the screen before considering credentials.
-                if (vt not in activated and vt in (1, 2, 7)
-                        and not login_screen_visible(screen, 'nova')
-                        and not active_shell_prompt(screen)):
-                    self.qmp.key('ret')
-                    time.sleep(2)
-                    screen = self.capture()
-                    last_text = screen
-                    activated.add(vt)
-                    if desktop_visible(screen):
-                        self.capture(keep=True)
-                        print(f'PASS: saw installed NOVA desktop on VT{vt}', flush=True)
-                        return screen
-
-                if (vt in submitted or vt not in (1, 2, 7)
-                        or active_console_login_prompt(screen)
-                        or active_shell_prompt(screen)
-                        or not login_screen_visible(screen, 'nova')):
-                    continue
-                self.qmp.type_text(password)
-                self.qmp.key('ret')
-                submitted.add(vt)
-            time.sleep(2)
-
+            # A modifier wakes the Breeze controls without submitting a form.
+            self.qmp.key('shift')
+            time.sleep(1)
+            screen = self.capture()
+            if desktop_visible(screen):
+                raise RuntimeError('Unexpected automatic desktop login after installation')
+            if breeze_visible(screen):
+                # Never submit a test password to a getty or to shell scrollback.
+                if breeze_visible(self.capture(keep=True)):
+                    print('PASS: saw the installed SDDM user selector', flush=True)
+                    self.qmp.text(password)
+                    return self.wait_for('authenticated Plasma desktop', desktop_visible, 120)
+            time.sleep(1)
         self.capture(keep=True)
-        excerpt = ' '.join(last_text.split())[:1800]
-        raise RuntimeError(f'Could not find an authenticated NOVA desktop across VTs {candidates}; last screen OCR: {excerpt}')
+        raise RuntimeError('SDDM user selector and power controls were not visible')
 
 
 def installed_graphics_diagnostics(run, admin_password):
@@ -406,13 +420,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                     run.wait_for_serial('installer process startup',
                                         lambda text: '[nova-install-test] installer started' in text, 240)
                 else:
-                    run.wait_for('GRUB installer entry', lambda text: 'install to disk' in text, 180, interval=0.3)
-                    qmp.key('home')
-                    for _ in range(3):
-                        time.sleep(0.2)
-                        qmp.key('down')
-                    time.sleep(0.2)
-                    qmp.key('ret')
+                    run.choose_installer()
                 use_serial = installer_default or serial_dialogs
                 if use_serial:
                     run.wait_for_serial('installer welcome dialog',
@@ -518,12 +526,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                 result['iso_ejected'] = True
                 # Do not interrupt the bootloader countdown with a VT shortcut.
                 time.sleep(15)
-                # Authenticate the installed daily account on a real getty as
-                # well as checking that the KDE graphical session is usable.
-                run.switch_vt(3)
-                run.login('nova', TEST_NOVA_PASSWORD, 180)
-                result['daily_login'] = True
-                nova_tty = run.current_vt
+                # Verify graphical authentication on the initial display first.
                 try:
                     run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 except RuntimeError as desktop_error:
@@ -535,8 +538,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                 result['desktop_detected'] = True
 
                 # Create the marker as the unprivileged daily account on its authenticated getty.
-                run.switch_vt(nova_tty)
-                time.sleep(1)
+                run.switch_vt(3)
+                run.login('nova', TEST_NOVA_PASSWORD, 180)
+                result['daily_login'] = True
                 qmp.text(f'echo nova > Documents/{PERSISTENCE_FILE} && sync && echo file""created')
                 run.wait_for('file created and synchronized by nova',
                              lambda text: saw_output(text, 'filecreated'), 45)
@@ -554,12 +558,9 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                 result['rebooted'] = True
                 time.sleep(15)
 
+                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)
-                nova_tty = run.current_vt
-                run.ensure_plasma_desktop(TEST_NOVA_PASSWORD)
-                run.switch_vt(nova_tty)
-                time.sleep(1)
                 qmp.text(f'grep -qx nova Documents/{PERSISTENCE_FILE} && echo persist""ok || echo persist""fail')
                 final_text = run.wait_for('post-reboot marker contents',
                                           lambda text: saw_output(text, 'persistok') or saw_output(text, 'persistfail'), 30)

@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   image:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     outputs:
@@ -27,16 +30,42 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Check source and installer tests
         run: |
           bash bootable/tests/test-image-config.sh
           python3 -m unittest discover -s bootable/tests -p 'test_*.py' -v
+      - name: Find the previous image for a test-only revision
+        id: previous
+        if: github.event.action == 'synchronize' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Only a direct parent, from this repository, with identical image inputs.
+          # A manual run always builds a new ISO from the package archives.
+          [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          [[ "$(git rev-parse HEAD^2^1)" == "$BEFORE" ]] || exit 0
+          git diff --quiet "$BEFORE" HEAD -- bootable ':(exclude)bootable/tests' || exit 0
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nova-pc-candidate&per_page=50" \
+            --jq '.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id) | [.workflow_run.head_sha,.workflow_run.id] | @tsv' \
+            | awk -v sha="$BEFORE" '$1==sha && !seen++ {print $2}') || exit 0
+          if [[ "$run" =~ ^[0-9]+$ ]]; then echo "run=$run" >> "$GITHUB_OUTPUT"; fi
+      - name: Fetch unchanged candidate
+        if: steps.previous.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: nova-pc-candidate
+          path: out
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.run }}
       - name: Install image tools
+        if: steps.previous.outputs.run == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap squashfs-tools xorriso mtools grub-pc-bin grub-efi-amd64-bin ubuntu-keyring ca-certificates
-      - name: Build and verify normal live ISO
-        id: image
+      - name: Build normal live ISO
+        if: steps.previous.outputs.run == ''
         shell: bash
         run: |
           mkdir -p out
@@ -46,15 +75,28 @@ jobs:
           }
           tail -n 45 build.log
           cd out
-          sha256sum -c nova-os-live.iso.sha256
-          digest=$(cut -d ' ' -f1 nova-os-live.iso.sha256)
-          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-          printf 'Image SHA-256  `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
-          printf '{"source_commit":"%s","iso_sha256":"%s","run_id":"%s","installer_test_default":false}\n' \
-            "$GITHUB_SHA" "$digest" "$GITHUB_RUN_ID" > image-source.json
           xorriso -indev nova-os-live.iso -report_el_torito plain > boot-catalog.txt
           grep -q BIOS boot-catalog.txt
           grep -q UEFI boot-catalog.txt
+      - name: Verify candidate digest and record build provenance
+        id: image
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.run }}
+        shell: bash
+        run: |
+          cd out
+          digest=$(sha256sum nova-os-live.iso | cut -d ' ' -f1)
+          grep -Fx "$digest  nova-os-live.iso" nova-os-live.iso.sha256
+          if [[ -n "$PREVIOUS" ]]; then
+            jq -e --arg sha "$digest" '.iso_sha256 == $sha and .installer_test_default == false' image-source.json
+            echo "Rechecked unchanged image from run $PREVIOUS" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Image SHA-256  `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$PREVIOUS" ]]; then
+            printf '{"source_commit":"%s","iso_sha256":"%s","run_id":"%s","installer_test_default":false}\n' \
+              "$GITHUB_SHA" "$digest" "$GITHUB_RUN_ID" > image-source.json
+          fi
       - name: Retain build diagnostics
         if: always()
         uses: actions/upload-artifact@v4

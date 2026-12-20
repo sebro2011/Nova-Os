@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, call, patch
 
 path = Path(__file__).resolve().parents[2] / 'tools/install-test-iso.py'
 loader = importlib.machinery.SourceFileLoader('install_test_iso', str(path))
@@ -38,6 +39,13 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertTrue(installer_test.active_shell_prompt(shell))
         self.assertTrue(installer_test.active_console_login_prompt('nova-os tty3 login:'))
 
+    def test_breeze_controls_and_both_users_are_required_before_typing(self):
+        self.assertTrue(installer_test.breeze_visible(
+            '2:03 PM\nnova\nsmokeadmin\n[ecocms|\nRestart Shut Dow\nOther...\nSleep'))
+        for frame in ('Password:', 'nova smokeadmin', 'nova@nova-os:~$ Password:',
+                      'nova smokeadmin Restart Sleep tty3', '2:02 PM Sunday'):
+            self.assertFalse(installer_test.breeze_visible(frame))
+
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'
         self.assertTrue(installer_test.contains_phrases(text, 'welcome to the nova', 'installer'))
@@ -59,6 +67,21 @@ class InstallerTestHelperTests(unittest.TestCase):
             '[sudo] password for smokeadmin:', 'smokeadmin'))
         self.assertFalse(installer_test.sudo_password_prompt(
             'smokeadmin@nova-os:~$ sudo reboot', 'smokeadmin'))
+
+    @patch.object(installer_test.time, 'sleep')
+    def test_boot_picker_pauses_only_for_ocr_and_resumes_on_error(self, _):
+        run = object.__new__(installer_test.InstallerRun)
+        run.qmp = Mock()
+        run.capture = Mock(return_value='NOVA OS Live\nInstall to disk')
+        run.choose_installer()
+        self.assertEqual(run.qmp.mock_calls, [call.execute('stop'), call.execute('cont'),
+                          call.key('home'), call.key('down'), call.key('down'),
+                          call.key('down'), call.key('ret')])
+        run.qmp.reset_mock()
+        run.capture.side_effect = RuntimeError('capture failed')
+        with self.assertRaisesRegex(RuntimeError, 'capture failed'):
+            run.choose_installer()
+        self.assertEqual(run.qmp.mock_calls, [call.execute('stop'), call.execute('cont')])
 
     def test_reset_events_are_counted_as_qmp_event_names(self):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
