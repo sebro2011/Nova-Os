@@ -29,6 +29,8 @@ The installer supports BIOS and UEFI and always formats the selected target disk
 
 The installer copies only the original read-only SquashFS system. It does not transfer live browser data, saved Wi-Fi credentials or documents. Select a passphrase of at least 12 characters for each account. The installed system uses Ubuntu kernel hooks, a GRUB safe-graphics entry and periodic Ubuntu security updates. No automatic restart is configured by NOVA. With over 6 GiB free after copying, the installer also creates a 2 GiB swap file.
 
+Keep the live USB or ISO attached during shutdown. Remove it at the firmware screen after reset. Removing the medium while Linux is still running can cause SquashFS read failures. If unsure, decline the reboot prompt and shut down from KDE, then remove the medium once the computer is off.
+
 Open **Discover** for general application updates and Firefox. If an authentication prompt lists a choice of users, select your separate administrator. To use the terminal for maintenance, sign in as the administrator and run `sudo apt update`, then `sudo apt upgrade` from Konsole. Reboot after a kernel upgrade.
 
 ### Troubleshooting

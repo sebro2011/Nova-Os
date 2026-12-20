@@ -42,7 +42,7 @@ def saw_output(text, marker):
 def active_console_login_prompt(text):
     """Match a getty prompt only when it is the current bottom-line input."""
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
-    return bool(lines and re.search(r'\blogin:\s*$', lines[-1]))
+    return bool(lines and re.search(r'\blogin:\s*[_|]?\s*$', lines[-1]))
 
 
 def active_shell_prompt(text):
@@ -51,7 +51,8 @@ def active_shell_prompt(text):
     if not lines:
         return False
     tail = ' '.join(lines[-2:])
-    return ('@nova-os' in tail and bool(re.search(r'[$#§>]\s*$', lines[-1])))
+    return (bool(re.search(r'[@®©]nova[-–]os', tail))
+            and bool(re.search(r'[$#§>]\s*[_|]?\s*$', lines[-1])))
 
 
 def login_screen_visible(text, username):
@@ -85,6 +86,27 @@ def eject_installer_iso(qmp, iso):
     if len(matches) != 1 or not matches[0].get('device'):
         raise RuntimeError(f'Could not uniquely identify the attached installer ISO in QMP: {expected}')
     qmp.execute('eject', {'device': matches[0]['device'], 'force': True})
+
+
+def reboot_then_eject(qmp, iso, timeout=180):
+    """Keep SquashFS available until guest shutdown has finished."""
+    qmp.execute('query-status')  # drain stale events before acknowledging reboot
+    previous = reset_event_count(qmp.events)
+    qmp.key('ret')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qmp.execute('query-status')
+        if reset_event_count(qmp.events) > previous:
+            # Only pause once the guest reset. Avoid racing firmware device selection.
+            qmp.execute('stop')
+            try:
+                eject_installer_iso(qmp, iso)
+            finally:
+                qmp.execute('cont')
+            print('PASS: installer reset before optical media removal', flush=True)
+            return
+        time.sleep(0.025)
+    raise RuntimeError('The live system did not reset after installation')
 
 
 def sudo_password_prompt(text, username):
@@ -233,7 +255,7 @@ class InstallerRun:
         self.capture(keep=True)
         self.qmp.text(username)
         self.wait_for(f'password prompt for {username}',
-                      lambda text: text.strip().endswith('password:'), 45)
+                      lambda text: re.search(r'pass[wuv]+ord:\s*[_|]?\s*$', text), 45)
         self.qmp.text(password)
         self.wait_for(f'authenticated shell for {username}',
                       lambda text: username in text and active_shell_prompt(text), 60)
@@ -489,17 +511,13 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                     run.capture(keep=True)
                 else:
                     run.wait_for('installer completion message',
-                                 lambda text: 'remove the live usb' in text, 60)
+                                 lambda text: 'live usb' in text, 60)
                     qmp.key('ret')
                     run.wait_for('post-install reboot prompt', lambda text: 'reboot now?' in text, 60)
-                # OVMF can return to the optical ISO after the installer-triggered
-                # reboot despite the one-time boot order. Eject the exact source
-                # image so UEFI must continue from the newly installed disk.
-                eject_installer_iso(qmp, iso)
+                reboot_then_eject(qmp, iso)
                 result['iso_ejected'] = True
-                reset_count = reset_event_count(qmp.events)
-                qmp.key('ret')
-                run.wait_for('first system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
+                # Do not interrupt the bootloader countdown with a VT shortcut.
+                time.sleep(15)
                 # Authenticate the installed daily account on a real getty as
                 # well as checking that the KDE graphical session is usable.
                 run.switch_vt(3)
@@ -534,6 +552,7 @@ def run_test(iso, iso_sha256, firmware, evidence, timeout, installer_default, se
                 qmp.text(TEST_ADMIN_PASSWORD)
                 run.wait_for('second system reset', lambda _text: reset_event_count(qmp.events) > reset_count, 180)
                 result['rebooted'] = True
+                time.sleep(15)
 
                 run.switch_vt(3)
                 run.login('nova', TEST_NOVA_PASSWORD, 180)

@@ -64,6 +64,32 @@ class InstallerTestHelperTests(unittest.TestCase):
         self.assertEqual(installer_test.reset_event_count(['RESET', 'SHUTDOWN', 'RESET']), 2)
         self.assertEqual(installer_test.reset_event_count([]), 0)
 
+    def test_install_media_stays_attached_until_a_new_reset(self):
+        class QMP:
+            def __init__(self):
+                self.events = ['RESET']
+                self.actions = []
+
+            def key(self, name):
+                self.actions.append(name)
+
+            def execute(self, name, args=None):
+                self.actions.append(name)
+                if self.actions.count('query-status') == 3 and name == 'query-status':
+                    self.events.append('RESET')
+                if name == 'query-block':
+                    return [{'device': 'cd', 'removable': True,
+                             'inserted': {'file': '/tmp/live.iso'}}]
+
+        machine = QMP()
+        installer_test.reboot_then_eject(machine, '/tmp/live.iso', 1)
+        self.assertEqual(machine.actions, ['query-status', 'ret', 'query-status', 'query-status',
+                                           'stop', 'query-block', 'eject', 'cont'])
+        timed_out = QMP()
+        with self.assertRaises(RuntimeError):
+            installer_test.reboot_then_eject(timed_out, '/tmp/live.iso', 0)
+        self.assertNotIn('eject', timed_out.actions)
+
     def test_eject_targets_only_the_attached_installer_iso(self):
         class FakeQMP:
             def __init__(self):

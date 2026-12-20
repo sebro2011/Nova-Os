@@ -309,7 +309,7 @@ echo "installer: done"
 
 trap - ERR
 serial_note "installer completion dialog displayed"
-dialog --msgbox "NOVA OS was installed to $DISK.\n\nRemove the live USB/ISO if present, then reboot. At the KDE Plasma login screen, sign in as nova with the daily passphrase you created. Use the separate administrator account when system administrator privileges are needed." 12 70 || true
+dialog --msgbox "NOVA OS was installed to $DISK.\n\nKeep the live USB/ISO connected during shutdown. Remove it when the PC restarts and the firmware logo appears. Then boot from the installed disk and sign in as nova using your daily passphrase." 12 70 || true
 serial_note "installer completion dialog dismissed"
 serial_note "installer reboot prompt displayed"
 if dialog --yesno "Reboot now?" 8 40; then
