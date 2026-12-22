@@ -42,6 +42,8 @@ assert "needs.boot-built-iso.result == 'success'" in workflow, 'release upload r
 for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
                 'dolphin', 'konsole', 'kate', 'systemsettings', 'plasma-discover',
                 'libreoffice-writer', 'okular', 'firefox', 'network-manager', 'dbus-user-session',
+                'plasma-discover-notifier', 'plasma-discover-backend-fwupd',
+                'packagekit-tools', 'python3-apt', 'update-notifier-common',
                 'wireplumber', 'wpasupplicant', 'polkit-kde-agent-1', 'python3-pyqt5', 'udisks2'):
     assert package in chroot, f'missing PC package: {package}'
 for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova', 'dist/index.html'):
@@ -49,14 +51,21 @@ for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova'
 welcome = root / 'bootable/rootfs/usr/local/bin/nova-welcome'
 compile(welcome.read_text(), str(welcome), 'exec')
 assert '/usr/local/bin/nova-welcome --self-test' in chroot
+assert 'python3 /usr/local/lib/nova/update_catalog.py' in chroot
+assert 'test -x /usr/bin/pkcon' in chroot
+assert not (root / 'bootable/rootfs/usr/share/applications/nova-updates.desktop').exists()
+assert '"$TARGET/usr/share/applications/nova-updates.desktop"' in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
 for asset in ('nova/horizon.svg', 'icons/hicolor/scalable/apps/nova-welcome.svg'):
     ElementTree.parse(root / 'bootable/rootfs/usr/share' / asset)
 for entry in ('usr/share/applications/nova-welcome.desktop', 'etc/xdg/autostart/nova-welcome.desktop',
-              'usr/share/applications/nova-install.desktop'):
+              'usr/share/applications/nova-install.desktop', 'usr/share/nova/nova-updates.desktop'):
     config = ConfigParser(interpolation=None)
     config.read(root / 'bootable/rootfs' / entry)
     assert config['Desktop Entry']['Type'] == 'Application'
     assert config['Desktop Entry']['Exec']
+    if entry.endswith('nova-updates.desktop'):
+        assert config['Desktop Entry']['Exec'] == '/usr/local/bin/nova-welcome --updates'
+        assert config['Desktop Entry']['Name[si]']
 assert 'systemctl set-default graphical.target' in chroot
 assert 'systemctl enable sddm.service NetworkManager.service' in chroot
 assert 'Session=plasma.desktop' in chroot

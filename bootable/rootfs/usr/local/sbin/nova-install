@@ -227,6 +227,9 @@ if (( $(df -B1 --output=avail "$TARGET" | tail -n1) > 6 * 1024**3 )); then
 	printf '/swapfile none swap sw 0 0\n' >> "$TARGET/etc/fstab"
 fi
 
+# The update launcher is only useful on a persistent installation.
+install -m 0644 "$TARGET/usr/share/nova/nova-updates.desktop" "$TARGET/usr/share/applications/nova-updates.desktop"
+
 # Enable periodic package checks and unattended security fixes on disk only.
 cat > "$TARGET/etc/apt/apt.conf.d/20auto-upgrades" <<'UPDATES'
 APT::Periodic::Update-Package-Lists "1";

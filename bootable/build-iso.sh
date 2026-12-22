@@ -113,6 +113,8 @@ chmod 0440 "${ROOTFS}/etc/sudoers.d/nova-install"
 chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
 chmod 0755 "${ROOTFS}"/usr/local/sbin/{nova-install,nova-account-setup,nova-disks}
 chmod 0755 "${ROOTFS}/usr/local/bin/nova-welcome"
+chmod 0755 "${ROOTFS}/usr/local/lib/nova"
+chmod 0644 "${ROOTFS}/usr/local/lib/nova/update_catalog.py"
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -137,8 +139,8 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	kde-cli-tools kio-extras libpam-kwallet5 kwalletmanager xdg-user-dirs \
 	udisks2 upower ntfs-3g exfatprogs usbutils pciutils \
 	libgl1-mesa-dri mesa-vulkan-drivers mesa-utils \
-	plasma-nm plasma-pa plasma-discover \
-	packagekit packagekit-tools unattended-upgrades fwupd \
+	plasma-nm plasma-pa plasma-discover plasma-discover-notifier plasma-discover-backend-fwupd \
+	packagekit packagekit-tools python3-apt update-notifier-common unattended-upgrades fwupd \
 	plasma-discover-backend-flatpak gwenview vlc unzip zip p7zip-full \
 	cups cups-filters system-config-printer simple-scan \
 	locales tzdata python3-pyqt5 librsvg2-bin procps zstd nano less bash-completion \
@@ -201,6 +203,10 @@ wallpaper=/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png
 install -d "$(dirname "$wallpaper")"
 rsvg-convert -o "$wallpaper" /usr/share/nova/horizon.svg
 test -s "$wallpaper"
+# Check the same read-only query used on the PC while the Ubuntu lists still exist.
+test -x /usr/bin/pkcon
+test -r /usr/share/nova/nova-updates.desktop
+python3 /usr/local/lib/nova/update_catalog.py | python3 -c 'import json, sys; assert isinstance(json.load(sys.stdin), list)'
 # Render the live and installed welcome windows in both languages offline.
 config=$(mktemp -d)
 QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$config" XDG_CACHE_HOME="$config" \
