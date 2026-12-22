@@ -1,13 +1,15 @@
 #!/usr/bin/python3
 """NOVA's unprivileged KDE welcome window, available offline from Applications."""
 from pathlib import Path
+import json
 import shutil
 import sys
 
-from PyQt5.QtCore import QProcess, QSettings, QSize, Qt, QTimer
+from PyQt5.QtCore import QProcess, QSettings, QSize, Qt, QTime, QTimer
 from PyQt5.QtDBus import QDBusConnection, QDBusInterface
 from PyQt5.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPixmap
-from PyQt5.QtWidgets import (QApplication, QCheckBox, QGridLayout, QHBoxLayout,
+from PyQt5.QtWidgets import (QApplication, QCheckBox, QDialog, QGridLayout, QHBoxLayout,
+                             QHeaderView, QProgressBar, QTreeWidget, QTreeWidgetItem,
                              QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 WALLPAPER = '/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png'
@@ -18,6 +20,16 @@ QWidget { color: #edf2ff; font: 10pt "Noto Sans"; }
 QWidget#main { background: #0f1729; }
 QLabel#title { font-size: 23pt; font-weight: 700; }
 QLabel#brand { color: #a2eaff; font-weight: 700; letter-spacing: 2px; }
+QLabel#summary { font-size: 13pt; font-weight: 600; }
+QLabel#restart { color: #ffdc94; }
+QProgressBar { border: none; background: #263959; border-radius: 2px; }
+QProgressBar::chunk { background: #87e6f9; border-radius: 2px; }
+QPushButton:disabled { color: #8594ad; }
+QTreeWidget { background: #121e34; border: 1px solid #30425d; border-radius: 8px;
+              padding: 4px; selection-background-color: #284462; }
+QTreeWidget::item { padding: 6px 9px; }
+QHeaderView::section { background: #1b2942; color: #bceaff; border: none;
+                       font-weight: bold; padding: 7px 9px; }
 QLabel#detail, QCheckBox { color: #c1cde1; }
 QPushButton { background: #1b2942; border: 1px solid #30425d; border-radius: 8px;
               text-align: left; padding: 10px 12px; }
@@ -49,6 +61,206 @@ class Banner(QWidget):
             shade.setColorAt(.6, QColor(7, 12, 33, 154))
             shade.setColorAt(1, QColor(7, 12, 33, 0))
             painter.fillRect(self.rect(), shade)
+
+
+class Updates(QDialog):
+    """Review available system packages. Discover owns all installations."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.settings = settings
+        self.si = settings.value('language', 'en') == 'si'
+        self.setWindowIcon(QIcon.fromTheme('system-software-update'))
+        self.setObjectName('main')
+        self.setStyleSheet(STYLE)
+        self.phase = 'idle'
+        self.packages = []
+        self.checked = ''
+        self.process = QProcess(self)
+        self.process.finished.connect(self.finished_check)
+        self.process.errorOccurred.connect(self.failed)
+        self.timeout = QTimer(self, singleShot=True)
+        self.timeout.timeout.connect(self.timed_out)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        banner = Banner()
+        outer.addWidget(banner)
+        header = QGridLayout(banner)
+        header.setContentsMargins(26, 12, 20, 14)
+        brand = QLabel('NOVA OS     /     PC')
+        brand.setObjectName('brand')
+        self.title = QLabel()
+        self.title.setObjectName('title')
+        self.language = QPushButton()
+        self.language.setObjectName('language')
+        self.language.clicked.connect(self.translate)
+        header.addWidget(brand, 0, 0)
+        header.addWidget(self.language, 0, 1, Qt.AlignRight)
+        header.addWidget(self.title, 1, 0, 1, 2)
+
+        content = QVBoxLayout()
+        content.setContentsMargins(24, 16, 24, 20)
+        content.setSpacing(12)
+        outer.addLayout(content)
+        self.summary = QLabel()
+        self.summary.setObjectName('summary')
+        self.summary.setWordWrap(True)
+        content.addWidget(self.summary)
+        self.detail = QLabel()
+        self.detail.setObjectName('detail')
+        self.detail.setWordWrap(True)
+        content.addWidget(self.detail)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setFixedHeight(4)
+        content.addWidget(self.progress)
+        self.listing = QTreeWidget()
+        self.listing.setRootIsDecorated(False)
+        self.listing.setColumnCount(3)
+        self.listing.header().setStretchLastSection(False)
+        self.listing.header().setSectionResizeMode(QHeaderView.Stretch)
+        self.listing.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.listing.setMinimumHeight(144)
+        content.addWidget(self.listing, 1)
+        self.filler = QWidget()
+        content.addWidget(self.filler, 1)
+        self.restart = QLabel()
+        self.restart.setObjectName('restart')
+        self.restart.setWordWrap(True)
+        content.addWidget(self.restart)
+        row = QHBoxLayout()
+        self.close_button = QPushButton()
+        self.close_button.clicked.connect(self.reject)
+        row.addWidget(self.close_button)
+        row.addStretch()
+        self.retry = QPushButton()
+        self.retry.clicked.connect(self.check)
+        row.addWidget(self.retry)
+        self.discover = QPushButton()
+        self.discover.setObjectName('primary')
+        self.discover.clicked.connect(self.open_discover)
+        row.addWidget(self.discover)
+        content.addLayout(row)
+        self.labels()
+        self.resize(690, 498)
+
+    def t(self, en, si):
+        return si if self.si else en
+
+    def translate(self):
+        self.si = not self.si
+        self.settings.setValue('language', 'si' if self.si else 'en')
+        self.labels()
+
+    def labels(self):
+        self.setWindowTitle(self.t('NOVA Updates', 'NOVA යාවත්කාලීන'))
+        self.title.setText(self.t('System updates', 'පද්ධති යාවත්කාලීන'))
+        self.language.setText(self.t('සිංහල', 'English'))
+        self.close_button.setText(self.t('Close', 'වසන්න'))
+        self.discover.setText(self.t('Review in Discover', 'Discover හි බලන්න'))
+        busy = self.phase in ('refresh', 'read')
+        self.progress.setVisible(busy)
+        self.retry.setEnabled(not busy)
+        self.retry.setText(self.t('Try again', 'නැවත උත්සාහ කරන්න') if self.phase == 'error'
+                           else self.t('Check again', 'නැවත බලන්න'))
+        self.restart.setVisible(Path('/run/reboot-required').exists())
+        self.restart.setText(self.t('Save your work and restart to finish earlier updates.',
+                                    'පෙර යාවත්කාලීන සම්පූර්ණ කිරීමට ඔබේ වැඩ සුරකින්න. ඉන්පසු පරිගණකය නැවත ආරම්භ කරන්න.'))
+        self.listing.clear()
+        self.listing.setVisible(bool(self.packages))
+        self.filler.setVisible(not self.packages)
+        if self.phase == 'error':
+            self.summary.setText(self.t('Could not check for updates', 'යාවත්කාලීන පරීක්ෂා කළ නොහැකි විය'))
+            self.detail.setText(self.t(
+                'Check your connection and try again when other software updates have finished. '
+                'You can also check in Discover.',
+                'ජාල සම්බන්ධතාව පරීක්ෂා කරන්න. වෙනත් යාවත්කාලීන අවසන් වූ පසු නැවත උත්සාහ කරන්න. '
+                'Discover හරහා ද පරීක්ෂා කළ හැක.'))
+        elif self.phase == 'ready':
+            count = len(self.packages)
+            secure = sum(item['security'] for item in self.packages)
+            if count:
+                self.summary.setText(self.t(f'Available packages  {count}     ·     Security  {secure}',
+                                            f'යාවත්කාලීන  {count}     ·     ආරක්ෂක යාවත්කාලීන  {secure}'))
+            else:
+                self.summary.setText(self.t('No newer system packages found', 'නව පද්ධති පැකේජ හමු නොවීය'))
+            self.detail.setText(self.t(
+                f'Checked at {self.checked}. Review and approve changes in Discover with your administrator account.',
+                f'{self.checked} ට පරීක්ෂා කළා. Discover තුළ වෙනස්කම් බලා පරිපාලක ගිණුමෙන් අනුමත කරන්න.'))
+            self.listing.setHeaderLabels([self.t('Package', 'පැකේජය'), self.t('New version', 'නව අනුවාදය'),
+                                          self.t('Type', 'වර්ගය')])
+            for item in self.packages:
+                kind = self.t('Security', 'ආරක්ෂක') if item['security'] else self.t('General', 'සාමාන්‍ය')
+                entry = QTreeWidgetItem(self.listing, [item['name'], item['version'], kind])
+                for col in (0, 1):
+                    entry.setToolTip(col, entry.text(col))
+                if item['security']:
+                    entry.setForeground(2, QColor('#89ecda'))
+        else:
+            self.summary.setText(self.t('Reading package versions…', 'පැකේජ අනුවාද බලමින්…')
+                                 if self.phase == 'read' else self.t('Checking for updates…', 'යාවත්කාලීන පරීක්ෂා කරමින්…'))
+            self.detail.setText(self.t('Checking the package lists. This will not install software.',
+                                       'පැකේජ ලැයිස්තු පරීක්ෂා කරයි. මෙහිදී මෘදුකාංග ස්ථාපනය නොවේ.'))
+
+    def check(self):
+        if self.process.state() != QProcess.NotRunning:
+            return
+        self.phase = 'refresh'
+        self.packages = []
+        self.labels()
+        self.timeout.start(120000)
+        self.process.start('/usr/bin/pkcon', ['--plain', 'refresh', 'force'])
+
+    def finished_check(self, code, status):
+        if self.phase not in ('refresh', 'read'):
+            return
+        if code or status != QProcess.NormalExit:
+            self.failed()
+            return
+        if self.phase == 'refresh':
+            self.process.readAllStandardOutput()  # Discard pkcon's progress text.
+            self.phase = 'read'
+            self.labels()
+            self.process.start('/usr/bin/python3', ['/usr/local/lib/nova/update_catalog.py'])
+            return
+        self.timeout.stop()
+        try:
+            packages = json.loads(bytes(self.process.readAllStandardOutput()))
+            if not isinstance(packages, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get('name'), str)
+                    and isinstance(item.get('version'), str)
+                    and isinstance(item.get('security'), bool) for item in packages):
+                raise ValueError('Unexpected APT catalog')
+            self.packages = packages
+        except ValueError:
+            self.failed()
+            return
+        self.phase = 'ready'
+        self.checked = QTime.currentTime().toString('HH:mm')
+        self.labels()
+
+    def failed(self):
+        self.timeout.stop()
+        if self.phase != 'closed':
+            self.phase = 'error'
+            self.packages = []
+            self.labels()
+
+    def timed_out(self):
+        self.process.kill()
+        self.failed()
+
+    def done(self, result):
+        self.timeout.stop()
+        self.phase = 'closed'
+        if self.process.state() != QProcess.NotRunning:
+            self.process.kill()
+            self.process.waitForFinished(1000)
+        super().done(result)
+
+    def open_discover(self):
+        if not QProcess.startDetached('/usr/bin/plasma-discover', ['--mode', 'update']):
+            QMessageBox.warning(self, 'NOVA', self.t('Could not open Discover.', 'Discover විවෘත කළ නොහැක.'))
 
 
 class Welcome(QWidget):
@@ -173,7 +385,12 @@ class Welcome(QWidget):
         if self.live:
             self.launch(['konsole', '--separate', '--fullscreen', '-e', 'sudo', INSTALL])
         else:
-            self.launch(['plasma-discover', '--mode', 'update'])
+            dialog = Updates(self.settings, self)
+            dialog.check()
+            dialog.exec_()
+            dialog.deleteLater()
+            self.si = self.settings.value('language', 'en') == 'si'
+            self.labels()
 
     def launch(self, command):
         if not QProcess.startDetached(command[0], command[1:]):
@@ -205,6 +422,23 @@ def main():
             window.translate()
             assert not window.grab().isNull()
             window.close()
+        updates = Updates(settings)
+        updates.phase = 'ready'
+        updates.packages = [{'name': 'sample', 'version': '1.0', 'security': True}]
+        updates.show()
+        for _ in range(2):
+            updates.translate()
+            app.processEvents()
+            assert updates.listing.topLevelItemCount() == 1
+            assert not updates.grab().isNull()
+        updates.close()
+        return 0
+    if '--updates' in sys.argv:
+        if Path(INSTALL).exists():
+            return 1
+        updates = Updates(settings)
+        updates.check()
+        updates.exec_()
         return 0
     if auto and not settings.value('wallpaperSet', False, type=bool):
         utility = shutil.which('plasma-apply-wallpaperimage')

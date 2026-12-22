@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NOVA Updates
+Name[si]=NOVA යාවත්කාලීන
+Comment=Check system packages and review updates in Discover
+Comment[si]=පද්ධතියේ යාවත්කාලීන පරීක්ෂා කර Discover හරහා ස්ථාපනය කරන්න
+Exec=/usr/local/bin/nova-welcome --updates
+Icon=system-software-update
+Categories=System;Settings;
+Keywords=updates;security;Discover;NOVA;
+StartupNotify=true

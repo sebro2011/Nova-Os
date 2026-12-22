@@ -17,6 +17,14 @@ NOVA OS is an experimental Ubuntu 24.04 LTS system for x86-64 PCs. It boots into
 
 The live session signs in automatically. On an installed system, sign in to KDE as `nova` with the passphrase you created. Use your separate administrator account for maintenance. **Installation erases the entire selected disk.** Back up important files, disconnect other drives and confirm the displayed disk model and size.
 
+## Updating an installed PC
+
+Open **NOVA Updates** from the application menu or select **Check for updates** in NOVA Welcome. The window shares the Welcome language setting. It refreshes the package lists and shows newer APT packages, with Ubuntu security updates first. If a previous update requires a restart, save your work and restart from KDE.
+
+Choose **Review in Discover** to see the proposed changes and approve installation. Discover also handles Flatpak and supported firmware updates. Its totals can differ from the package list because it groups related packages and resolves dependencies. After installing, select **Check again** for a fresh list.
+
+If a check fails, reconnect to the network, wait for any other package operation to finish and select **Try again**. The existing periodic Ubuntu security updates stay enabled. NOVA Updates never asks for a password or restarts the PC.
+
 ## Readiness
 
 Daily-use and hardware certification are pending. A fresh KDE Plasma image must pass the automated build, BIOS/UEFI boot, and disposable-disk installation checks before a release. Those VM tests do not replace physical-hardware, graphics, Wi-Fi, suspend/resume, Secure Boot, or recovery testing.
