@@ -53,6 +53,31 @@ class InstallerTestHelperTests(unittest.TestCase):
                       'nova smokeadmin Restart Sleep tty3', '2:02 PM Sunday'):
             self.assertFalse(installer_test.breeze_visible(frame))
 
+    def test_dimmed_greeter_requires_full_confirmation_on_the_same_frame(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('requires Pillow')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run = installer_test.InstallerRun(Mock(), root, root)
+            frame = Image.new('RGB', (2, 1), (36, 48, 88))
+            frame.putpixel((1, 0), (151, 160, 184))
+            frame.save(root / 'screen.ppm')
+            partial = 'smoke: in nova Restart Shut Down Sleep'
+            complete = 'smokeadmin nova Restart Shut Down Sleep'
+            run.read_screen = Mock(side_effect=[partial, complete, 'tty3 login:', complete,
+                                               partial, 'smokeadmin', partial])
+            self.assertTrue(installer_test.breeze_visible(run.capture(keep=True, greeter=True)))
+            with Image.open(root / 'greeter.png') as bw:
+                self.assertEqual((bw.getpixel((0, 0)), bw.getpixel((1, 0))), (255, 0))
+            with Image.open(root / 'stage-00.png') as saved:
+                self.assertEqual(saved.tobytes(), frame.tobytes())
+            self.assertFalse(installer_test.breeze_visible(run.capture(greeter=True)))
+            self.assertFalse(installer_test.breeze_visible(run.capture(greeter=True)))
+            self.assertEqual(run.capture(), partial)
+            self.assertEqual(run.qmp.execute.call_count, 4)
+
     def test_ocr_matcher_survives_common_whiptail_ocr_errors(self):
         text = 'Welcome to the NOVA 0! installer. Continue? <No>'
         self.assertTrue(installer_test.contains_phrases(text, 'welcome to the nova', 'installer'))

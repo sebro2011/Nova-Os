@@ -214,13 +214,27 @@ class InstallerRun:
         self.frame_number = 0
         self.last_ocr = None
 
-    def capture(self, keep=False):
+    @staticmethod
+    def read_screen(path):
+        return subprocess.run(['tesseract', str(path), 'stdout', '--psm', '11'],
+                              env={**os.environ, 'OMP_THREAD_LIMIT': '1'},
+                              check=True, capture_output=True, text=True, timeout=30).stdout
+
+    def capture(self, keep=False, greeter=False):
         ppm = self.work / 'screen.ppm'
         self.qmp.execute('screendump', {'filename': str(ppm)})
-        result = subprocess.run(['tesseract', str(ppm), 'stdout', '--psm', '11'],
-                                env={**os.environ, 'OMP_THREAD_LIMIT': '1'},
-                                check=True, capture_output=True, text=True, timeout=30)
-        text = result.stdout
+        text = self.read_screen(ppm)
+        if greeter and not (breeze_visible(text) or desktop_visible(text)):
+            # Breeze dims the unselected account over a coloured background.
+            # Read the same frame in high contrast, keeping the original for
+            # evidence and for rejecting terminals and other unexpected screens.
+            from PIL import Image
+            contrast = self.work / 'greeter.png'
+            with Image.open(ppm) as image:
+                image.convert('L').point(lambda level: 0 if level >= 125 else 255).save(contrast)
+            alternate = self.read_screen(contrast)
+            if breeze_visible(alternate):
+                text += '\n' + alternate
         if text != self.last_ocr:
             with (self.evidence / 'ocr.log').open('a', encoding='utf-8') as log:
                 log.write(f'\n--- {int(time.monotonic())} ---\n{text[:5000]}')
@@ -331,17 +345,17 @@ class InstallerRun:
             # A modifier wakes the Breeze controls without submitting a form.
             self.qmp.key('shift')
             time.sleep(1)
-            screen = self.capture()
+            screen = self.capture(greeter=True)
             if desktop_visible(screen):
                 raise RuntimeError('Unexpected automatic desktop login after installation')
             if breeze_visible(screen):
                 # Never submit a test password to a getty or to shell scrollback.
-                if breeze_visible(self.capture(keep=True)):
+                if breeze_visible(self.capture(keep=True, greeter=True)):
                     print('PASS: saw the installed SDDM user selector', flush=True)
                     self.qmp.text(password)
                     return self.wait_for('authenticated Plasma desktop', desktop_visible, 120)
             time.sleep(1)
-        self.capture(keep=True)
+        self.capture(keep=True, greeter=True)
         raise RuntimeError('SDDM user selector and power controls were not visible')
 
 
