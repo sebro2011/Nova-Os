@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Id": "nova-glass",
+        "Name": "NOVA Glass",
+        "Description": "A translucent midnight panel for NOVA OS",
+        "Version": "1.0"
+    },
+    "X-Plasma-API": "5.0"
+}

@@ -1,0 +1,17 @@
+[kdeglobals][KDE]
+widgetStyle=Breeze
+
+[kdeglobals][General]
+ColorScheme=BreezeDark
+
+[kdeglobals][Icons]
+Theme=breeze-dark
+
+[plasmarc][Theme]
+name=nova-glass
+
+[Wallpaper]
+Image=NovaHorizon
+
+[kwinrc][Plugins]
+blurEnabled=true

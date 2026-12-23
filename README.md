@@ -7,7 +7,7 @@ NOVA OS is an experimental Ubuntu 24.04 LTS system for x86-64 PCs. It boots into
 ## Desktop and included software
 
 - Ubuntu-maintained `linux-generic` kernel and standard Ubuntu package tools (`apt`/`dpkg`)
-- KDE Plasma desktop with SDDM graphical sign-in and the NOVA Horizon wallpaper
+- KDE Plasma with a floating NOVA Glass panel, Breeze Dark applications and the NOVA Horizon wallpaper
 - NOVA Welcome with an English / සිංහල switch, a live installer shortcut and installed system updates
 - Dolphin file manager, Konsole terminal, Kate editor, System Settings, and Discover software/update center
 - Firefox, LibreOffice Writer/Calc/Impress, Okular PDF viewer, Ark archive manager, Spectacle screenshots, and KCalc
@@ -16,6 +16,12 @@ NOVA OS is an experimental Ubuntu 24.04 LTS system for x86-64 PCs. It boots into
 - A live USB environment and a guided disk installer with BIOS and UEFI bootloader support
 
 The live session signs in automatically. On an installed system, sign in to KDE as `nova` with the passphrase you created. Use your separate administrator account for maintenance. **Installation erases the entire selected disk.** Back up important files, disconnect other drives and confirm the displayed disk model and size.
+
+## NOVA Glass
+
+Drag the background of **NOVA Welcome** or **NOVA Updates** to move it. Use Tab to move between controls and Space to activate a focused button. In the live session, select **Close** to try the desktop without starting the installer. Select **සිංහල** to switch languages.
+
+NOVA Glass uses Qt and KDE’s KWin compositor on Linux. The launcher buttons refract the window’s artwork and reflect the pointer. KWin supplies backdrop blur where supported. The windows keep a solid background layer if compositing is unavailable. You can change the panel style in **System Settings → Appearance → Plasma Style**.
 
 ## Updating an installed PC
 

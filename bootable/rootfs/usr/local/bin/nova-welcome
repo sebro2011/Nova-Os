@@ -5,62 +5,41 @@ import json
 import shutil
 import sys
 
-from PyQt5.QtCore import QProcess, QSettings, QSize, Qt, QTime, QTimer
+from PyQt5.QtCore import QProcess, QSettings, QTime, QTimer
 from PyQt5.QtDBus import QDBusConnection, QDBusInterface
-from PyQt5.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPixmap
+from PyQt5.QtGui import QColor, QIcon
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QDialog, QGridLayout, QHBoxLayout,
                              QHeaderView, QProgressBar, QTreeWidget, QTreeWidgetItem,
-                             QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                             QLabel, QMessageBox, QWidget)
 
-WALLPAPER = '/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png'
+LOCAL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(LOCAL / 'lib/nova'))
+from glass import GlassButton, GlassSurface
+
+SHARE = LOCAL.parent / 'share'
+WALLPAPER = str(SHARE / 'wallpapers/NovaHorizon/contents/images/3840x2160.png')
+LOGO = str(SHARE / 'icons/hicolor/scalable/apps/nova-welcome.svg')
 INSTALL = '/usr/local/sbin/nova-install'
 SYSTEM = shutil.which('systemsettings') or 'systemsettings5'
 STYLE = """
-QWidget { color: #edf2ff; font: 10pt "Noto Sans"; }
-QWidget#main { background: #0f1729; }
-QLabel#title { font-size: 23pt; font-weight: 700; }
-QLabel#brand { color: #a2eaff; font-weight: 700; letter-spacing: 2px; }
-QLabel#summary { font-size: 13pt; font-weight: 600; }
-QLabel#restart { color: #ffdc94; }
+QWidget { color: white; font: 14px "Noto Sans"; }
+QLabel#title { font-size: 34px; font-weight: bold; letter-spacing: -1px; }
+QLabel#brand { font-weight: bold; letter-spacing: 1px; }
+QLabel#summary { font-size: 19px; font-weight: bold; }
+QLabel#restart, QLabel#warning { color: #ffdfa8; font-weight: bold; }
 QProgressBar { border: none; background: #263959; border-radius: 2px; }
 QProgressBar::chunk { background: #87e6f9; border-radius: 2px; }
-QPushButton:disabled { color: #8594ad; }
-QTreeWidget { background: #121e34; border: 1px solid #30425d; border-radius: 8px;
-              padding: 4px; selection-background-color: #284462; }
+QTreeWidget { background: rgba(8, 18, 46, 170); border: 1px solid rgba(255,255,255,60);
+              border-radius: 16px; padding: 7px; selection-background-color: #284462; }
 QTreeWidget::item { padding: 6px 9px; }
-QHeaderView::section { background: #1b2942; color: #bceaff; border: none;
+QHeaderView::section { background: #22345b; color: #bceaff; border: none;
                        font-weight: bold; padding: 7px 9px; }
-QLabel#detail, QCheckBox { color: #c1cde1; }
-QPushButton { background: #1b2942; border: 1px solid #30425d; border-radius: 8px;
-              text-align: left; padding: 10px 12px; }
-QPushButton:hover { background: #263959; }
-QPushButton:focus { border: 2px solid #66ddff; }
-QPushButton#primary { background: #87e6f9; color: #091526; font-weight: 700; text-align: center; }
-QPushButton#primary:hover { background: #c4f6ff; }
-QPushButton#language { background: #111c36; padding: 6px 12px; }
+QLabel#detail, QCheckBox { color: #e0ecff; }
+QPushButton { font-weight: bold; border: none; padding: 2px 9px; }
+QPushButton#action { font-size: 15px; }
+QMessageBox { background: #142449; }
+QMessageBox QPushButton { background: #284462; padding: 8px; }
 """
-
-
-class Banner(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setFixedHeight(128)
-        self.art = QPixmap(WALLPAPER)
-
-    def paintEvent(self, event):
-        if not self.art.isNull():
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            source = self.art.rect()
-            height = min(source.height(), int(source.width() * self.height() / self.width()))
-            source.setTop((source.height() - height) // 2)
-            source.setHeight(height)
-            painter.drawPixmap(self.rect(), self.art, source)
-            shade = QLinearGradient(0, 0, self.width() * .72, 0)
-            shade.setColorAt(0, QColor(7, 12, 33, 240))
-            shade.setColorAt(.6, QColor(7, 12, 33, 154))
-            shade.setColorAt(1, QColor(7, 12, 33, 0))
-            painter.fillRect(self.rect(), shade)
 
 
 class Updates(QDialog):
@@ -81,27 +60,13 @@ class Updates(QDialog):
         self.process.errorOccurred.connect(self.failed)
         self.timeout = QTimer(self, singleShot=True)
         self.timeout.timeout.connect(self.timed_out)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        banner = Banner()
-        outer.addWidget(banner)
-        header = QGridLayout(banner)
-        header.setContentsMargins(26, 12, 20, 14)
-        brand = QLabel('NOVA OS     /     PC')
-        brand.setObjectName('brand')
-        self.title = QLabel()
-        self.title.setObjectName('title')
-        self.language = QPushButton()
-        self.language.setObjectName('language')
+        self.setSizeGripEnabled(True)
+        self.glass = GlassSurface(self, WALLPAPER, LOGO)
+        self.glass.brand.setText('NOVA OS')
+        self.language = self.glass.language
         self.language.clicked.connect(self.translate)
-        header.addWidget(brand, 0, 0)
-        header.addWidget(self.language, 0, 1, Qt.AlignRight)
-        header.addWidget(self.title, 1, 0, 1, 2)
-
-        content = QVBoxLayout()
-        content.setContentsMargins(24, 16, 24, 20)
-        content.setSpacing(12)
-        outer.addLayout(content)
+        self.title = self.glass.title
+        content = self.glass.body
         self.summary = QLabel()
         self.summary.setObjectName('summary')
         self.summary.setWordWrap(True)
@@ -129,20 +94,20 @@ class Updates(QDialog):
         self.restart.setWordWrap(True)
         content.addWidget(self.restart)
         row = QHBoxLayout()
-        self.close_button = QPushButton()
+        self.close_button = GlassButton(self.glass)
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
         row.addStretch()
-        self.retry = QPushButton()
+        self.retry = GlassButton(self.glass)
         self.retry.clicked.connect(self.check)
         row.addWidget(self.retry)
-        self.discover = QPushButton()
+        self.discover = GlassButton(self.glass)
         self.discover.setObjectName('primary')
         self.discover.clicked.connect(self.open_discover)
         row.addWidget(self.discover)
         content.addLayout(row)
         self.labels()
-        self.resize(690, 498)
+        self.resize(750, 500)
 
     def t(self, en, si):
         return si if self.si else en
@@ -273,63 +238,55 @@ class Welcome(QWidget):
         self.setWindowIcon(QIcon.fromTheme('nova-welcome'))
         self.setObjectName('main')
         self.setStyleSheet(STYLE)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        banner = Banner()
-        outer.addWidget(banner)
-        top = QGridLayout(banner)
-        top.setContentsMargins(26, 12, 20, 14)
-        self.brand = QLabel()
-        self.brand.setObjectName('brand')
-        self.title = QLabel()
-        self.title.setObjectName('title')
-        self.language = QPushButton()
-        self.language.setObjectName('language')
+        self.glass = GlassSurface(self, WALLPAPER, LOGO)
+        self.brand = self.glass.brand
+        self.title = self.glass.title
+        self.language = self.glass.language
         self.language.clicked.connect(self.translate)
-        top.addWidget(self.brand, 0, 0)
-        top.addWidget(self.language, 0, 1, Qt.AlignRight)
-        top.addWidget(self.title, 1, 0, 1, 2)
-        content = QVBoxLayout()
-        content.setContentsMargins(24, 10, 24, 18)
-        content.setSpacing(14)
-        outer.addLayout(content)
-        self.message = QLabel()
-        self.message.setObjectName('detail')
-        self.message.setWordWrap(True)
-        content.addWidget(self.message)
+        content = self.glass.body
+        self.status = QLabel()
+        self.status.setObjectName('detail')
+        content.addWidget(self.status)
         self.actions = [
-            ('folder', 'Files  ·  Dolphin', 'ගොනු  ·  Dolphin', ['dolphin']),
-            ('network-wireless', 'Network & Wi-Fi', 'ජාල සහ Wi-Fi', [SYSTEM, 'kcm_networkmanagement']),
-            ('applications-internet', 'Browse  ·  Firefox', 'අන්තර්ජාලය  ·  Firefox', ['firefox']),
-            ('audio-volume-high', 'Sound', 'ශබ්දය', [SYSTEM, 'kcm_pulseaudio']),
-            ('system-software-install', 'Apps  ·  Discover', 'යෙදුම්  ·  Discover', ['plasma-discover']),
-            ('preferences-system', 'System Settings', 'පද්ධති සැකසුම්', [SYSTEM]),
+            ('files', 'Files', 'ගොනු', ['dolphin'], 'Dolphin'),
+            ('web', 'Browser', 'වෙබ් බ්‍රවුසරය', ['firefox'], 'Firefox'),
+            ('store', 'Apps', 'යෙදුම්', ['plasma-discover'], 'Discover'),
+            ('wifi', 'Network', 'ජාලය', [SYSTEM, 'kcm_networkmanagement'], 'Wi-Fi'),
+            ('audio', 'Sound', 'ශබ්දය', [SYSTEM, 'kcm_pulseaudio'], 'Audio'),
+            ('settings', 'Settings', 'සැකසුම්', [SYSTEM], 'System'),
         ]
         self.buttons = []
         grid = QGridLayout()
         grid.setSpacing(9)
-        for i, (icon, _, _, command) in enumerate(self.actions):
-            button = QPushButton()
-            button.setIcon(QIcon.fromTheme(icon))
-            button.setIconSize(QSize(24, 24))
+        for i, (icon, _, _, command, caption) in enumerate(self.actions):
+            button = GlassButton(self.glass, caption)
+            button.setObjectName('action')
+            button.setIcon(QIcon(str(SHARE / 'nova/icons' / (icon + '.svg'))))
             button.clicked.connect(lambda checked, cmd=command: self.launch(cmd))
-            grid.addWidget(button, i // 2, i % 2)
+            grid.addWidget(button, i // 3, i % 3)
+            grid.setColumnStretch(i % 3, 1)
             self.buttons.append(button)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
         content.addLayout(grid)
-        self.status = QLabel()
-        self.status.setObjectName('detail')
-        content.addWidget(self.status)
+        content.addStretch()
+        self.warning = QLabel()
+        self.warning.setObjectName('warning')
+        self.warning.setWordWrap(True)
+        self.warning.setVisible(live)
+        content.addWidget(self.warning)
+        self.message = QLabel()
+        self.message.setObjectName('detail')
+        self.message.setWordWrap(True)
+        content.addWidget(self.message)
+        content.addSpacing(1)
         row = QHBoxLayout()
         self.show_again = QCheckBox()
         self.show_again.setChecked(settings.value('show', False, type=bool))
         row.addWidget(self.show_again)
         row.addStretch()
-        self.close_button = QPushButton()
+        self.close_button = GlassButton(self.glass)
         self.close_button.clicked.connect(self.close)
         row.addWidget(self.close_button)
-        self.primary = QPushButton()
+        self.primary = GlassButton(self.glass)
         self.primary.setObjectName('primary')
         self.primary.clicked.connect(self.start_primary)
         row.addWidget(self.primary)
@@ -338,7 +295,7 @@ class Welcome(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(3000)
         self.labels()
-        self.resize(700, self.sizeHint().height())
+        self.resize(750, 496)
 
     def translate(self):
         self.si = not self.si
@@ -350,14 +307,15 @@ class Welcome(QWidget):
 
     def labels(self):
         self.language.setText(self.t('සිංහල', 'English'))
-        self.brand.setText('NOVA OS     /     ' + ('LIVE' if self.live else 'PC'))
+        self.brand.setText('NOVA OS    /    ' + (self.t('LIVE', 'සජීවී') if self.live else 'PC'))
         self.title.setText(self.t('Welcome to NOVA', 'NOVA වෙත සාදරයෙන්'))
         if self.live:
+            self.warning.setText(self.t(
+                'Installation erases the selected disk. Back up your files first.',
+                'ස්ථාපනයේදී තෝරාගත් තැටියේ සියලු දත්ත මැකේ. මුලින්ම ගොනු උපස්ථ කරන්න.'))
             self.message.setText(self.t(
-                'Try the desktop and check your hardware. Installation erases the selected disk. '
-                'Back up your files first. Live session changes are not copied to the installed PC.',
-                'පළමුව පරිගණකයේ උපාංග පරීක්ෂා කරන්න. ස්ථාපනයේදී තෝරාගත් තැටියේ සියලු දත්ත මැකේ. '
-                'මුලින්ම ගොනු උපස්ථ කරන්න. මෙහි කරන වෙනස්කම් ස්ථාපනයට පිටපත් නොවේ.'))
+                'Try the desktop now. Changes in this live session won’t transfer to the installed system.',
+                'දැන් ඩෙස්ක්ටොප් එක අත්හදා බලන්න. මෙහි කරන වෙනස්කම් ස්ථාපනයට පිටපත් නොවේ.'))
             self.primary.setText(self.t('Install NOVA OS', 'ස්ථාපනය කරන්න'))
         else:
             self.message.setText(self.t(
@@ -366,8 +324,14 @@ class Welcome(QWidget):
                 'ජාලයකට සම්බන්ධ වී යාවත්කාලීන බලන්න. වෙනස්කම් අනුමත කිරීමට පරිපාලක ගිණුම භාවිත කරන්න. '
                 'යෙදුම් මෙනුවෙන් මෙම කවුළුව නැවත විවෘත කළ හැක.'))
             self.primary.setText(self.t('Check for updates', 'යාවත්කාලීන බලන්න'))
-        for button, (_, en, si, _) in zip(self.buttons, self.actions):
-            button.setText('  ' + self.t(en, si))
+        for button, (icon, en, si, _, caption) in zip(self.buttons, self.actions):
+            if icon == 'audio':
+                caption = self.t('Volume & output', 'හඬ මට්ටම')
+            if icon == 'settings':
+                caption = self.t('System', 'පද්ධතිය')
+            button.caption = caption
+            button.setText(self.t(en, si))
+            button.setAccessibleDescription(caption)
         self.show_again.setText(self.t('Show at sign-in', 'පිවිසෙන විට පෙන්වන්න'))
         self.close_button.setText(self.t('Close', 'වසන්න'))
         self.refresh()
@@ -414,8 +378,9 @@ def main():
     if '--self-test' in sys.argv:
         for live in (False, True):
             window = Welcome(live, settings)
-            assert not window.findChild(Banner).art.isNull()
+            assert not window.glass.art.isNull()
             assert len(window.buttons) == 6
+            assert all(not button.icon().pixmap(40).isNull() for button in window.buttons)
             assert all(shutil.which(item[3][0]) for item in window.actions)
             window.show()
             app.processEvents()

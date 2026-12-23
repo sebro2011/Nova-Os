@@ -44,7 +44,8 @@ for package in ('linux-generic', 'plasma-desktop', 'plasma-workspace', 'sddm',
                 'libreoffice-writer', 'okular', 'firefox', 'network-manager', 'dbus-user-session',
                 'plasma-discover-notifier', 'plasma-discover-backend-fwupd',
                 'packagekit-tools', 'python3-apt', 'update-notifier-common',
-                'wireplumber', 'wpasupplicant', 'polkit-kde-agent-1', 'python3-pyqt5', 'udisks2'):
+                'wireplumber', 'wpasupplicant', 'polkit-kde-agent-1', 'python3-pyqt5', 'udisks2',
+                'libqt5svg5', 'x11-utils'):
     assert package in chroot, f'missing PC package: {package}'
 for legacy in ('nginx-light', 'openbox', 'xinit', 'SKIP_NOVA_BUILD', '/opt/nova', 'dist/index.html'):
     assert legacy not in builder, f'legacy web-shell build reference remains: {legacy}'
@@ -55,8 +56,25 @@ assert 'python3 /usr/local/lib/nova/update_catalog.py' in chroot
 assert 'test -x /usr/bin/pkcon' in chroot
 assert not (root / 'bootable/rootfs/usr/share/applications/nova-updates.desktop').exists()
 assert '"$TARGET/usr/share/applications/nova-updates.desktop"' in (root / 'bootable/rootfs/usr/local/sbin/nova-install').read_text()
+share = root / 'bootable/rootfs/usr/share'
+theme = share / 'plasma/desktoptheme/nova-glass'
+look = share / 'plasma/look-and-feel/org.nova.glass.desktop'
+for package in (theme, look):
+    assert json.loads((package / 'metadata.json').read_text())['KPlugin']['Id'] == package.name
+assert 'name=nova-glass' in (look / 'contents/defaults').read_text()
+assert 'LookAndFeelPackage=org.nova.glass.desktop' in chroot
+assert 'name=nova-glass' in chroot and 'blurEnabled=true' in chroot
+assert chroot.index('LookAndFeelPackage=') < chroot.index('useradd --create-home')
+layout = (look / 'contents/layouts/org.kde.plasma.desktop-layout.js').read_text()
+assert 'org.kde.plasma.desktop.defaultPanel' in layout
+assert 'NovaHorizon/contents/images/3840x2160.png' in layout
+panel = ElementTree.parse(theme / 'widgets/panel-background.svg')
+assert {'top', 'left', 'bottom', 'right', 'center', 'topleft', 'topright',
+        'bottomleft', 'bottomright'} <= {node.get('id') for node in panel.iter()}
 for asset in ('nova/horizon.svg', 'icons/hicolor/scalable/apps/nova-welcome.svg'):
-    ElementTree.parse(root / 'bootable/rootfs/usr/share' / asset)
+    ElementTree.parse(share / asset)
+for icon in ('files', 'web', 'store', 'wifi', 'audio', 'settings'):
+    ElementTree.parse(share / 'nova/icons' / (icon + '.svg'))
 for entry in ('usr/share/applications/nova-welcome.desktop', 'etc/xdg/autostart/nova-welcome.desktop',
               'usr/share/applications/nova-install.desktop', 'usr/share/nova/nova-updates.desktop'):
     config = ConfigParser(interpolation=None)

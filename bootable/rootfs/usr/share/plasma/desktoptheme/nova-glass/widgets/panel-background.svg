@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64">
+  <defs>
+    <linearGradient id="upper" x2="0" y2="1">
+      <stop stop-color="#cce9ff" stop-opacity=".95"/><stop offset=".08" stop-color="#344d80" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#0c1a40" stop-opacity=".72"/>
+    </linearGradient>
+    <linearGradient id="lower" x2="0" y2="1">
+      <stop stop-color="#0c1a40" stop-opacity=".72"/><stop offset=".92" stop-color="#111e3f" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#87a7de" stop-opacity=".65"/>
+    </linearGradient>
+  </defs>
+  <path id="topleft" fill="url(#upper)" d="M0 16Q0 0 16 0V16Z"/>
+  <path id="top" fill="url(#upper)" d="M16 0H80V16H16Z"/>
+  <path id="topright" fill="url(#upper)" d="M80 0Q96 0 96 16H80Z"/>
+  <g fill="#0c1a40" fill-opacity=".72">
+    <rect id="left" y="16" width="16" height="32"/>
+    <rect id="center" x="16" y="16" width="64" height="32"/>
+    <rect id="right" x="80" y="16" width="16" height="32"/>
+  </g>
+  <path id="bottomleft" fill="url(#lower)" d="M0 48Q0 64 16 64V48Z"/>
+  <path id="bottom" fill="url(#lower)" d="M16 48H80V64H16Z"/>
+  <path id="bottomright" fill="url(#lower)" d="M80 64Q96 64 96 48H80Z"/>
+  <rect id="hint-top-margin" x="46" width="4" height="4"/>
+  <rect id="hint-bottom-margin" x="46" y="60" width="4" height="4"/>
+  <rect id="hint-left-margin" y="30" width="8" height="4"/>
+  <rect id="hint-right-margin" x="88" y="30" width="8" height="4"/>
+</svg>

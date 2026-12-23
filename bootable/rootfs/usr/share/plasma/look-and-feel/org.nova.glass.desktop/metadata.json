@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Id": "org.nova.glass.desktop",
+        "Name": "NOVA Glass",
+        "Description": "NOVA Horizon, a floating Plasma panel and Breeze Dark applications",
+        "Version": "1.0"
+    },
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "X-Plasma-APIVersion": "2"
+}

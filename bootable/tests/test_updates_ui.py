@@ -54,6 +54,48 @@ class UpdateWindowTests(unittest.TestCase):
         self.assertTrue(self.dialog.retry.isEnabled())
         self.assertFalse(self.dialog.timeout.isActive())
 
+    def test_welcome_actions_and_safety_text_survive_language_switch(self):
+        window = self.welcome.Welcome(True, self.dialog.settings)
+        self.addCleanup(window.close)
+        window.show()
+        self.app.processEvents()
+        self.assertIn('erases the selected disk', window.warning.text())
+        self.assertTrue(window.warning.isVisible())
+        self.assertEqual(len(window.buttons), 6)
+        self.assertEqual(window.buttons[0].caption, 'Dolphin')
+        with patch.object(window, 'launch') as launch:
+            for button, action in zip(window.buttons, window.actions):
+                button.click()
+                launch.assert_called_with(action[3])
+            window.language.click()
+            self.app.processEvents()
+            self.assertIn('දත්ත මැකේ', window.warning.text())
+            self.assertEqual(window.buttons[0].text(), 'ගොනු')
+            self.assertEqual(window.primary.text(), 'ස්ථාපනය කරන්න')
+            window.primary.click()
+            launch.assert_called_with(['konsole', '--separate', '--fullscreen', '-e',
+                                       'sudo', self.welcome.INSTALL])
+        self.assertLessEqual(window.width(), 800)
+        self.assertLessEqual(window.height(), 540)
+
+    def test_glass_works_offline_and_responds_to_press(self):
+        # No running KWin or installed wallpaper on the test host.
+        with patch.object(self.welcome, 'WALLPAPER', ''):
+            window = self.welcome.Welcome(False, self.dialog.settings)
+        self.addCleanup(window.close)
+        window.show()
+        self.app.processEvents()
+        self.assertFalse(window.warning.isVisible())
+        self.assertFalse(window.glass.scene.isNull())
+        self.assertEqual(window.glass.frost.size(), window.glass.size())
+        button = window.buttons[0]
+        resting = button.grab().toImage()
+        button.setDown(True)
+        self.assertNotEqual(button.grab().toImage(), resting)
+        button.setDown(False)
+        self.assertEqual(button.grab().toImage(), resting)
+        self.assertEqual(window.primary.text(), 'Check for updates')
+
     def test_refresh_then_review_and_translate(self):
         self.run_check("print('refresh progress')",
                        """print('[{"name":"test","version":"3","security":true}]')""")

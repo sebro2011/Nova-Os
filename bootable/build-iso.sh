@@ -114,7 +114,7 @@ chmod 0755 "${ROOTFS}/usr/local/sbin/nova-live-installer-launcher"
 chmod 0755 "${ROOTFS}"/usr/local/sbin/{nova-install,nova-account-setup,nova-disks}
 chmod 0755 "${ROOTFS}/usr/local/bin/nova-welcome"
 chmod 0755 "${ROOTFS}/usr/local/lib/nova"
-chmod 0644 "${ROOTFS}/usr/local/lib/nova/update_catalog.py"
+chmod 0644 "${ROOTFS}"/usr/local/lib/nova/{update_catalog,glass}.py
 # Prevent package postinsts starting host-visible services during chroot builds.
 printf '#!/bin/sh\nexit 101\n' > "${ROOTFS}/usr/sbin/policy-rc.d"
 chmod 755 "${ROOTFS}/usr/sbin/policy-rc.d"
@@ -143,7 +143,7 @@ apt-get $APT_OPTS install -y --no-install-recommends \
 	packagekit packagekit-tools python3-apt update-notifier-common unattended-upgrades fwupd \
 	plasma-discover-backend-flatpak gwenview vlc unzip zip p7zip-full \
 	cups cups-filters system-config-printer simple-scan \
-	locales tzdata python3-pyqt5 librsvg2-bin procps zstd nano less bash-completion \
+	locales tzdata python3-pyqt5 libqt5svg5 x11-utils librsvg2-bin procps zstd nano less bash-completion \
 	dolphin konsole kate systemsettings kde-spectacle okular ark kcalc \
 	libreoffice-writer libreoffice-calc libreoffice-impress \
 	flatpak xdg-utils xdg-desktop-portal xdg-desktop-portal-kde \
@@ -203,6 +203,20 @@ wallpaper=/usr/share/wallpapers/NovaHorizon/contents/images/3840x2160.png
 install -d "$(dirname "$wallpaper")"
 rsvg-convert -o "$wallpaper" /usr/share/nova/horizon.svg
 test -s "$wallpaper"
+# Seed a new account once. Plasma owns the layout and settings from then on.
+theme=/usr/share/plasma/desktoptheme/nova-glass
+look=/usr/share/plasma/look-and-feel/org.nova.glass.desktop
+test -s "$look/contents/layouts/org.kde.plasma.desktop-layout.js"
+test -s "$theme/widgets/panel-background.svg"
+test -x /usr/bin/xprop
+install -m 0644 /usr/share/plasma/desktoptheme/breeze-dark/colors "$theme/colors"
+install -d -m 0755 /etc/skel/.config
+# Use the installed Breeze palette, including inactive and disabled colours.
+sed -e '/^Name/d' -e '/^\[KDE\]$/a LookAndFeelPackage=org.nova.glass.desktop' \
+    /usr/share/color-schemes/BreezeDark.colors > /etc/skel/.config/kdeglobals
+printf '\n[Icons]\nTheme=breeze-dark\n' >> /etc/skel/.config/kdeglobals
+printf '[Theme]\nname=nova-glass\n' > /etc/skel/.config/plasmarc
+printf '[Plugins]\nblurEnabled=true\n' > /etc/skel/.config/kwinrc
 # Check the same read-only query used on the PC while the Ubuntu lists still exist.
 test -x /usr/bin/pkcon
 test -r /usr/share/nova/nova-updates.desktop

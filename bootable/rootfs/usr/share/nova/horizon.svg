@@ -1,48 +1,56 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1920 1080">
   <defs>
-    <linearGradient id="sky" x2="0.28" y2="1">
-      <stop stop-color="#070c21"/><stop offset=".52" stop-color="#14184b"/>
-      <stop offset=".85" stop-color="#493689"/><stop offset="1" stop-color="#9070bc"/>
+    <linearGradient id="sky" x1=".12" y1=".12" x2=".85" y2=".97">
+      <stop stop-color="#060e2c"/><stop offset=".46" stop-color="#14337b"/>
+      <stop offset=".75" stop-color="#105190"/><stop offset="1" stop-color="#040d29"/>
     </linearGradient>
-    <radialGradient id="aurora">
-      <stop stop-color="#9bfaff"/><stop offset=".27" stop-color="#1cb4db" stop-opacity=".6"/>
-      <stop offset="1" stop-color="#087bd5" stop-opacity="0"/>
+    <radialGradient id="dawn">
+      <stop stop-color="#ffb2ae"/><stop offset=".29" stop-color="#ec80eb"/>
+      <stop offset=".6" stop-color="#7745ed" stop-opacity=".74"/><stop offset="1" stop-color="#431db2" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="ridge" x1=".22" y1=".22" x2=".72" y2=".85">
-      <stop stop-color="#8fa9f8"/><stop offset=".45" stop-color="#594ba0"/><stop offset="1" stop-color="#202253"/>
-    </linearGradient>
-    <linearGradient id="night" x1=".3" y1="0" x2=".75" y2=".9">
-      <stop stop-color="#293973"/><stop offset=".6" stop-color="#131936"/><stop offset="1" stop-color="#060d20"/>
-    </linearGradient>
-    <linearGradient id="rim" x2="1" y2=".05">
-      <stop stop-color="#a49afb" stop-opacity="0"/><stop offset=".68" stop-color="#78e8ff"/>
-      <stop offset="1" stop-color="#9a9bff" stop-opacity="0"/>
-    </linearGradient>
-    <radialGradient id="moon" cx=".75" cy=".2" r=".83">
-      <stop stop-color="#fffdf4"/><stop offset=".7" stop-color="#e2fbff"/><stop offset="1" stop-color="#9dcfeb"/>
+    <radialGradient id="halo">
+      <stop stop-color="#97ffff"/><stop offset=".28" stop-color="#1fdbff"/>
+      <stop offset=".61" stop-color="#2088fd" stop-opacity=".8"/><stop offset="1" stop-color="#0a49ec" stop-opacity="0"/>
     </radialGradient>
-    <pattern id="stars" width="631" height="343" patternUnits="userSpaceOnUse">
-      <g fill="#d3e6ff">
-        <circle cx="81" cy="45" r="1"/><circle cx="284" cy="91" r=".7"/>
-        <circle cx="380" cy="248" r="1.2"/><circle cx="530" cy="281" r=".7"/>
-        <circle cx="584" cy="161" r=".8"/><circle cx="189" cy="204" r="1.3"/>
-        <circle cx="42" cy="286" r=".7"/><circle cx="400" cy="20" r=".8"/>
-        <circle cx="147" cy="132" r=".6"/><circle cx="544" cy="65" r="1.1"/>
-      </g>
-    </pattern>
+    <linearGradient id="crest" x1=".85" y1="0" x2=".72" y2=".84">
+      <stop stop-color="#ffccf4"/><stop offset=".025" stop-color="#e09bfa"/>
+      <stop offset=".1" stop-color="#835ff1"/><stop offset=".25" stop-color="#4737ca"/>
+      <stop offset=".6" stop-color="#2527a0" stop-opacity=".3"/><stop offset=".93" stop-color="#b5fcff"/>
+      <stop offset="1" stop-color="#534ce1"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".35" y1=".13" x2=".57" y2=".81">
+      <stop stop-color="#efd0ff"/><stop offset=".17" stop-color="#9f6afd"/>
+      <stop offset=".46" stop-color="#5422b5"/><stop offset=".85" stop-color="#14115d"/>
+      <stop offset="1" stop-color="#080d34"/>
+    </linearGradient>
+    <linearGradient id="sea" x1=".24" y1=".18" x2=".53" y2=".95">
+      <stop stop-color="#86f5ff"/><stop offset=".18" stop-color="#2daaff"/>
+      <stop offset=".42" stop-color="#1153e9"/><stop offset=".7" stop-color="#102f99"/>
+      <stop offset="1" stop-color="#080c32"/>
+    </linearGradient>
+    <linearGradient id="undertow" x1=".64" y1=".1" x2=".84" y2=".84">
+      <stop stop-color="#89d9ff"/><stop offset=".06" stop-color="#354cf8"/>
+      <stop offset=".3" stop-color="#192cab"/><stop offset=".68" stop-color="#0d1556"/><stop offset="1" stop-color="#050e26"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="1" y2=".16">
+      <stop stop-color="#c5f7ff" stop-opacity="0"/><stop offset=".18" stop-color="#ffffff"/>
+      <stop offset=".45" stop-color="#92dcff" stop-opacity=".08"/><stop offset=".74" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#a1c8ff" stop-opacity=".08"/>
+    </linearGradient>
   </defs>
-  <path fill="url(#sky)" d="M0 0h1920v1080H0z"/>
-  <path fill="url(#stars)" opacity=".72" d="M0 0h1920v820H0z"/>
-  <ellipse cx="1410" cy="535" rx="900" ry="640" fill="url(#aurora)"/>
-  <circle cx="1400" cy="510" r="144" fill="url(#moon)"/>
-  <g fill="none" stroke="#e3f5ff" opacity=".38">
-    <circle cx="1400" cy="510" r="163"/><circle cx="1400" cy="510" r="207" opacity=".38"/>
-    <path d="M817 405l235-131m-192 146 84-47"/>
-  </g>
-  <path fill="url(#ridge)" d="M0 510C483 412 694 862 1063 686S1591 491 1920 541V1080H0Z"/>
-  <path fill="url(#night)" d="M0 479C600 462 804 1019 1397 679Q1700 500 1920 442V1080H0Z"/>
-  <path fill="none" stroke="url(#rim)" stroke-width="3" d="M0 479C600 462 804 1019 1397 679Q1700 500 1920 442"/>
-  <path fill="url(#night)" d="M0 987C715 994 1093 463 1920 851V1080H0Z"/>
-  <path fill="none" stroke="url(#rim)" opacity=".55" stroke-width="2" d="M0 987C715 994 1093 463 1920 851"/>
-  <path fill="#080f23" d="M0 801C430 626 789 1247 1920 795V1080H0Z"/>
+  <path fill="url(#sky)" d="M0 0H1920V1080H0Z"/>
+  <ellipse cx="1509" cy="298" rx="875" ry="744" fill="url(#dawn)"/>
+  <ellipse cx="259" cy="610" rx="963" ry="624" fill="url(#halo)"/>
+  <path fill="url(#fold)" d="M-40 764C620 1206 1200 313 1572 285C1974 255 2185 714 1722 942L1705 1110H-40Z"/>
+  <path fill="url(#crest)" d="M-40 764C620 1206 1200 313 1572 285C1837 265 1986 511 1794 716C1980 331 1610 310 1282 694C1001 1023 294 1176-40 764Z"/>
+  <path fill="none" stroke="url(#light)" stroke-width="4" d="M-40 764C620 1206 1200 313 1572 285C1837 265 1986 511 1794 716"/>
+  <path fill="url(#sea)" d="M-74 676C256 115 450 530 954 659S1716 607 1993 45L2012 1132H-74Z"/>
+  <path fill="url(#halo)" opacity=".84" d="M-74 676C256 115 450 530 954 659S1716 607 1993 45C1722 890 1120 902 617 668S139 490-74 676Z"/>
+  <path fill="none" stroke="url(#light)" stroke-width="4" d="M-74 676C256 115 450 530 954 659S1716 607 1993 45"/>
+  <path fill="url(#undertow)" d="M-80 495C289 151 567 747 1080 806C1524 857 1790 567 1990 162V1140H-80Z"/>
+  <path fill="url(#crest)" opacity=".68" d="M-80 495C289 151 567 747 1080 806C520 774 251 168-80 732Z"/>
+  <path fill="none" stroke="url(#light)" stroke-width="3" d="M-80 495C289 151 567 747 1080 806C1524 857 1790 567 1990 162"/>
+  <path fill="url(#sky)" opacity=".6" d="M-74 710C396 80 1270 1618 1987 518L2020 1152H-74Z"/>
+  <path fill="none" stroke="url(#light)" stroke-width="2" opacity=".65" d="M-74 710C396 80 1270 1618 1987 518"/>
+  <ellipse cx="158" cy="1112" rx="900" ry="519" fill="url(#dawn)" opacity=".48"/>
 </svg>
